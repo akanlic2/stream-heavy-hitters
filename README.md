@@ -9,6 +9,8 @@ Implementirani su početna infrastruktura, univerzalno heširanje stringova
 i Count-Min Sketch, uz konzolnu demonstraciju i automatizovane testove.
 Heavy Hitters modul još nije implementiran. Odluke, matematičko obrazloženje i evidencija
 provjera nalaze se u [ODLUKE.md](ODLUKE.md).
+Savjeti za povezivanje kolegicinog modula nalaze se u
+[vodiču za Heavy Hitters / Top-K](HEAVY_HITTERS_VODIC.md).
 
 ## Potrebni alati
 
