@@ -20,7 +20,7 @@ u [ARCHITECTURE.md](ARCHITECTURE.md).
   Release buildu; ne zavise od `assert` i `NDEBUG`.
 - VS Code launch konfiguracija koristi CMake target i postojeći GDB.
   Izgradnja aktivne datoteke pomoću `gcc.exe` zamijenjena je CMake taskom.
-- Nema implementacije CMS-a ni Heavy Hitters modula.
+- U koraku početne infrastrukture nisu implementirani CMS ni Heavy Hitters.
 
 ## 3. Usvojena heš porodica
 
@@ -108,7 +108,8 @@ pomoću `static_assert`.
 vjerovatnoća kolizije para ključeva, a ne direktna relativna greška CMS-a.
 Za standardni izbor parametara CMS-a `epsilon = e/w`; za `w = 257` to je
 približno 1,06% ukupne mase toka kao aditivna greška, uz zasebno određenu
-pouzdanost preko `d`, u okviru standardnih pretpostavki. CMS još nije implementiran.
+pouzdanost preko `d`, u okviru standardnih pretpostavki. Implementacija CMS-a
+evidentirana je u odjeljku 7.
 
 ## 4. Razmotrene alternative
 
@@ -153,8 +154,8 @@ Release CTest: demo_smoke i universal_hash — 2/2 prošla
 Demonstracija: width=257, column=62 za ključ 192.0.2.1 i seed 42
 ```
 
-MSVC nije provjeren. Naredni implementacijski korak je CMS, tek nakon
-pregleda i eksplicitnog prihvatanja ove komponente.
+MSVC nije provjeren. Korisnik je prihvatio ovu komponentu i naknadno
+odobrio implementaciju CMS-a opisanu u odjeljku 7.
 
 ## 6. IntelliSense include konfiguracija — 12. 11. 2026.
 
@@ -175,3 +176,152 @@ nije podržan za svaki CMake generator, npr. Visual Studio.
 Nije korišten computer use niti potvrđeno nestajanje oznake u editoru.
 Ako zadrži staru oznaku, upute za reset IntelliSense baze i reload prozora
 nalaze se u README-u.
+
+## 7. Count-Min Sketch — 12. 11. 2026.
+
+### Odobreni interfejs i obim
+
+Dodana je klasa `CountMinSketch`, koja prima `seed`, `width = 257`,
+`depth = 5` i `max_key_length = 256`. Dimenzije se zadaju direktno.
+Razmotrena je konstrukcija iz `epsilon` i `delta`, ali je korisnik odlučio
+da je ne uvodimo radi jednostavnosti. Nema `from_accuracy` funkcije.
+
+- `update(key)` dodaje jedno pojavljivanje; nema težinskih ni negativnih ažuriranja.
+- `estimate(key) const` vraća minimum odgovarajućih brojača.
+- `width()`, `depth()` i `total_count()` daju konfiguraciju i veličinu toka.
+- CMS ne čuva ključeve, nema mapu kandidata ni Top-K operacije.
+- Izostavljeni su merge, vremenski prozori i paralelizacija.
+
+### Raspored i izbor funkcija
+
+Matrica se čuva u jednom `vector<uint64_t>`, red po red. Pozicija je
+`row * width + column`. Time imamo kontinuiranu memoriju i jednu alokaciju
+za brojače, bez zasebnog vektora po redu. Ovo pojednostavljuje reprezentaciju;
+ne tvrdimo izmjereno ubrzanje zbog lokalnosti. Pri jednom ažuriranju pristupa
+se samo jednoj koloni po redu i ti brojači uglavnom nisu susjedni.
+
+`vector<UniversalHash>` ima jednu funkciju po redu. Lokalni `mt19937_64`
+inicijalizovan CMS seedom daje naredni 64-bitni seed za svaku funkciju.
+CMS ne čuva seed ni generator. Ne kopiramo istu funkciju u svaki red.
+Ovaj postupak je ponovljiv pseudorandom izbor; različit izbor seedova nije
+dokaz matematičke nezavisnosti, a moguća ponavljanja se ne zabranjuju.
+Teorijske granice pouzdanosti ostaju uslovljene idealnim nezavisnim izborom
+funkcija i tokom nezavisnim od njihovog slučajnog izbora.
+
+Dubina se čita iz broja funkcija. Limit ključa provjerava sama heš funkcija;
+sve funkcije konstruisane su s istim limitom. Parametar
+`max_key_length` zato nije dodatno dupliciran kao CMS član. Konstruisani
+CMS uvijek ima barem jedan red.
+
+### Ispravnost, granice i izuzeci
+
+Pri svakom uspješnom ažuriranju povećavamo tačno jedan brojač svakog reda
+i jednom `total_count_`. Svaki brojač zato zadovoljava:
+
+```text
+0 <= counter <= total_count
+sum(brojači jednog reda) = total_count
+```
+
+Svako pojavljivanje ključa povećava njegove brojače, dok druga pojavljivanja
+mogu samo dodati kolizioni šum. Minimum zato ne potcjenjuje stvarnu
+frekvenciju. Odsutan ključ može imati pozitivnu procjenu. To je očekivano
+ponašanje CMS-a, a ne dokaz da je ključ viđen.
+
+- Nulta dubina i neispravna širina izazivaju `invalid_argument`.
+- Prije množenja dimenzija provjeravamo `depth <= counters.max_size() / width`.
+  Prevelika matrica izaziva `length_error` prije alokacije brojača.
+- Prostost širine dodatno provjerava postojeći konstruktor `UniversalHash`.
+- Standardni kontejneri/alokator mogu prijaviti `length_error` ili `bad_alloc`
+  za neprihvatljive zahtjeve memorije. Ne uvodimo proizvoljan limit memorije.
+- Predug ključ izaziva `length_error` u prvom hash pozivu, prije prvog upisa.
+- Kada `total_count` dostigne `uint64_t` maksimum, naredni `update` izaziva
+  `overflow_error` prije upisa. Pošto je svaki brojač najviše jednak ukupnom
+  broju, ova provjera štiti i sve brojače od overflowa.
+- Hash pozivi za dozvoljen ključ ne alociraju i ne bacaju izuzetke zbog
+  dužine. Odbijeni predugi ključ ili overflow zato ne ostavljaju djelimično
+  ažuriranu matricu.
+
+Samo negativna tvrdnja nije test tačnosti: CMS ne treba vraćati tačan
+rezultat za svaki tok. Probabilistička gornja granica nije bezuslovni uslov
+koji svaki testni tok mora zadovoljiti.
+
+### Složenost
+
+Za ključ dužine `n`, `update` i `estimate` imaju složenost `O(d * (n + 1))`,
+odnosno `O(d*n)` za neprazne ključeve. Za prazan ključ i dalje obilazimo
+`d` redova. Nema dodatnih alokacija tokom tih operacija.
+
+Konstrukcija ima složenost `O(d*w + d*L + d*sqrt(w))`, uključujući nule u
+matrici i postojeću provjeru prostosti pri konstrukciji svake heš funkcije.
+Memorija je `O(d*w + d*L)`.
+
+Za podrazumijevane parametre, korisni podaci brojača zauzimaju
+`5 * 257 * 8 = 10.280` bajtova, a koeficijenti
+`5 * 256 * 4 = 5.120` bajtova. To nije ukupna precizna potrošnja objekta:
+postoje i objekti vektora, objekti funkcija, kapaciteti i alokatorski trošak.
+
+### Dodane datoteke i provjere
+
+- `include/stream_hh/count_min_sketch.hpp`: javni interfejs i privatno stanje.
+- `src/count_min_sketch.cpp`: konstrukcija, operacije i zaštite.
+- `tests/test_count_min_sketch.cpp`: pet grupa provjera, zaseban CTest test.
+- CMake uključuje CMS u postojeću biblioteku i gradi testni executable.
+- Demonstracija obrađuje šest IP identifikatora i ispisuje procjene 3, 2 i 1.
+  Postojeći primjer heširanja zadržava ključ `192.0.2.0`; ispis je usklađen
+  da prikazuje isti ključ koji se stvarno hešira.
+
+Testovi pokrivaju prazan CMS, tačno brojanje jednog ključa, dimenzije,
+granice dužine, nepromijenjeno stanje nakon greške, prazne i binarne ključeve,
+ponovljivost i namjerno pronađenu koliziju. Kolizija se nalazi među `w+1`
+različitih ključeva u jednom redu, pa test ne zavisi od slučajnog očekivanja
+da će kolizija nastati.
+
+Referentni model koristi zasebnu mapu kolona po redu, umjesto ravnog
+vektora, i poredi minimum sa stvarnim CMS rezultatom. Testni tok ima 912
+ažuriranja i 304 različita ključa; poredi se i s egzaktnim frekvencijama.
+Provjerava se da nema potcjenjivanja i da procjene ne prelaze ukupan broj.
+
+Overflow veličine matrice i granica kapaciteta vektora izvršno su testirani.
+Grana overflowa ukupnog broja nije izvršno dosegnuta: to bi zahtijevalo
+`2^64` ažuriranja kroz odobreni API. Provjera je obrazložena invariantom
+brojača, bez dodavanja testnih pristupa privatnom stanju ili težinskih
+ažuriranja samo zbog testiranja.
+
+Provjereno na Windowsu s GCC 13.2.0 i Ninja generatorom:
+
+```text
+Debug build: uspješan, bez compiler upozorenja
+Debug CTest: demo_smoke, universal_hash, count_min_sketch — 3/3 prošla
+Release build: uspješan, bez compiler upozorenja
+Release CTest: demo_smoke, universal_hash, count_min_sketch — 3/3 prošla
+Demonstracija: total_count=6, procjene 3, 2, 1
+```
+
+MSVC nije provjeren. Heavy Hitters ostaje odgovornost kolegice; prije
+povezivanja treba usaglasiti vlasništvo nad CMS-om kako bi svaki element
+izazvao tačno jedno ažuriranje. Za naredni korak čeka se pregled ove komponente.
+
+### Pojednostavljenje validacije nakon pregleda
+
+Uklonjena je provjera `width < 257` iz CMS-a. CMS sada provjerava samo
+`width == 0`, jer mu je nenulta širina potrebna za sigurno dijeljenje pri
+provjeri dimenzija. Najmanju dozvoljenu širinu i prostost provjerava
+`UniversalHash`. Poslije provjere dubine, nulte širine i veličine matrice,
+sve heš funkcije konstruišu se jednom petljom od reda 0.
+
+Korisnik je odbacio posebno izdvajanje `first_hash` kao manje intuitivno.
+Nema dodatnog premještanja prve funkcije ni alokacije njenih koeficijenata
+prije provjere dimenzija. Redoslijed seedova i rezultati ostaju isti.
+
+Uklonjena je i dodatna provjera dužine iz `update`. Prvi hash poziv već
+provjerava dužinu prije prvog upisa; ostali redovi imaju identičan limit.
+Provjere dubine, kapaciteta matrice i overflowa ukupnog broja ostaju u CMS-u.
+
+Prostost se i dalje provjerava pri konstrukciji svake funkcije. Trenutno
+nije planirana dodatna samostalna upotreba heširanja izvan demonstracije
+i testova. Razlog zadržavanja provjere je lokalno održavanje matematičkog
+preduslova klase `UniversalHash`, bez oslanjanja na pozivaoca. To je odluka
+o odgovornosti klase, a ne tvrdnja da je buduća samostalna upotreba potrebna.
+Prihvatamo ponovljenu provjeru pri konstrukciji nekoliko redova kako ne
+bismo uvodili dodatne interfejse ili neprovjeren javni konstruktor.

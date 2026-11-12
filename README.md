@@ -5,9 +5,9 @@ Cilj je približno brojanje učestalosti pomoću Count-Min Sketch strukture
 i pronalaženje Heavy Hitters / Top-K elemenata u tokovima podataka.
 Dogovorena arhitektura opisana je u [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Implementirani su početna infrastruktura i univerzalno heširanje stringova,
-uz konzolnu demonstraciju i automatizovane testove. CMS i Heavy Hitters
-modul još nisu implementirani. Odluke, matematičko obrazloženje i evidencija
+Implementirani su početna infrastruktura, univerzalno heširanje stringova
+i Count-Min Sketch, uz konzolnu demonstraciju i automatizovane testove.
+Heavy Hitters modul još nije implementiran. Odluke, matematičko obrazloženje i evidencija
 provjera nalaze se u [ODLUKE.md](ODLUKE.md).
 
 ## Potrebni alati
@@ -46,7 +46,11 @@ Očekivani ispis:
 
 ```text
 stream-heavy-hitters: build OK
-UniversalHash: key=192.0.2.1, width=257, column=62
+UniversalHash: key=192.0.2.0, width=257, column=249
+CMS: width=257, depth=5, total_count=6
+CMS estimate: key=192.0.2.0, count=3
+CMS estimate: key=192.0.2.1, count=2
+CMS estimate: key=192.0.2.2, count=1
 ```
 
 Prikazana kolona dobijena je za seed `42` u provjerenom GCC/libstdc++ okruženju.
@@ -54,7 +58,9 @@ Druga implementacija standardne biblioteke može dati drugi rezultat.
 
 Test `demo_smoke` provjerava da se aplikacija može pokrenuti i ispisati
 početnu poruku. Test `universal_hash` provjerava heširanje i validaciju
-parametara. Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
+parametara. Test `count_min_sketch` provjerava CMS operacije, kolizije,
+validaciju i poređenje s referentnim brojanjem po redovima. Testiranje se
+može isključiti opcijom `-DBUILD_TESTING=OFF`.
 
 Primjer upotrebe biblioteke:
 
@@ -68,6 +74,28 @@ const auto column = hash("192.0.2.1");
 Širina mora biti prost broj najmanje 257. Maksimalna dužina je u bajtovima;
 predug ključ izaziva `std::length_error`. Podržani su i nulti bajtovi kada
 se proslijedi `std::string` ili `std::string_view` s eksplicitnom dužinom.
+
+Primjer CMS-a:
+
+```cpp
+#include <stream_hh/count_min_sketch.hpp>
+
+stream_hh::CountMinSketch cms{42, 257, 5, 256}; // seed, w, d, limit bajtova
+cms.update("192.0.2.1");
+cms.update("192.0.2.1");
+const auto frequency = cms.estimate("192.0.2.1");
+const auto processed = cms.total_count(); // 2
+```
+
+`update` dodaje jedno pojavljivanje. `estimate` vraća minimum brojača po
+redovima i ne mijenja stanje. Procjena nikada ne potcjenjuje unesenu
+frekvenciju, ali kolizije mogu povećati i procjenu ključa koji nije unesen.
+Ukupan broj ažuriranja nije zbir cijele matrice: svako pojavljivanje se
+računa samo jednom. Dubina `d` mora biti barem 1. Dimenzije se zadaju
+direktno; nema automatske konstrukcije iz greške i pouzdanosti.
+
+CMS ne čuva identitete ključeva i ne vraća Top-K listu. To ostaje zadatak
+Heavy Hitters modula.
 
 ## Pokretanje dugmetom u VS Code
 
@@ -157,6 +185,6 @@ Opis pokretanja prati [službene CMake Tools upute](https://github.com/microsoft
 - Za heširanje je usvojena dot-product porodica modulo prostog broja;
   dokaz, ograničenja i pseudorandom model opisani su u `ODLUKE.md`.
 
-Direktoriji `include/stream_hh/`, `src/` i `tests/` sada sadrže samo heširanje
-i njegove testove. Svaki korak zahtijeva pregled i
+Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS
+i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
