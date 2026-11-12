@@ -1,18 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(stream_heavy_hitters LANGUAGES CXX)
 
-add_executable(stream_hh_demo app/main.cpp)
-set_target_properties(stream_hh_demo PROPERTIES
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED YES
-    CXX_EXTENSIONS OFF
-)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(MSVC)
-    target_compile_options(stream_hh_demo PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(stream_hh_demo PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+add_library(stream_hh STATIC src/universal_hash.cpp)
+target_include_directories(stream_hh PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(stream_hh PUBLIC cxx_std_20)
+
+add_executable(stream_hh_demo app/main.cpp)
+target_link_libraries(stream_hh_demo PRIVATE stream_hh)
+set(project_targets stream_hh stream_hh_demo)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -20,4 +19,16 @@ if(BUILD_TESTING)
     set_tests_properties(demo_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "stream-heavy-hitters: build OK"
     )
+    add_executable(stream_hh_tests tests/test_universal_hash.cpp)
+    target_link_libraries(stream_hh_tests PRIVATE stream_hh)
+    add_test(NAME universal_hash COMMAND stream_hh_tests)
+    list(APPEND project_targets stream_hh_tests)
 endif()
+
+foreach(target IN LISTS project_targets)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()

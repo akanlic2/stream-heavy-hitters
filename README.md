@@ -5,9 +5,10 @@ Cilj je približno brojanje učestalosti pomoću Count-Min Sketch strukture
 i pronalaženje Heavy Hitters / Top-K elemenata u tokovima podataka.
 Dogovorena arhitektura opisana je u [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Trenutno je implementirana samo početna infrastruktura: CMake konfiguracija,
-konzolna aplikacija za provjeru builda i CTest provjera njenog pokretanja.
-Algoritamske komponente još nisu implementirane.
+Implementirani su početna infrastruktura i univerzalno heširanje stringova,
+uz konzolnu demonstraciju i automatizovane testove. CMS i Heavy Hitters
+modul još nisu implementirani. Odluke, matematičko obrazloženje i evidencija
+provjera nalaze se u [ODLUKE.md](ODLUKE.md).
 
 ## Potrebni alati
 
@@ -45,11 +46,28 @@ Očekivani ispis:
 
 ```text
 stream-heavy-hitters: build OK
+UniversalHash: key=192.0.2.1, width=257, column=62
 ```
 
+Prikazana kolona dobijena je za seed `42` u provjerenom GCC/libstdc++ okruženju.
+Druga implementacija standardne biblioteke može dati drugi rezultat.
+
 Test `demo_smoke` provjerava da se aplikacija može pokrenuti i ispisati
-očekivanu poruku. Ne provjerava algoritamsku ispravnost. Testiranje se može
-isključiti opcijom `-DBUILD_TESTING=OFF`.
+početnu poruku. Test `universal_hash` provjerava heširanje i validaciju
+parametara. Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
+
+Primjer upotrebe biblioteke:
+
+```cpp
+#include <stream_hh/universal_hash.hpp>
+
+const stream_hh::UniversalHash hash{42}; // seed, width=257, max_key_length=256
+const auto column = hash("192.0.2.1");
+```
+
+Širina mora biti prost broj najmanje 257. Maksimalna dužina je u bajtovima;
+predug ključ izaziva `std::length_error`. Podržani su i nulti bajtovi kada
+se proslijedi `std::string` ili `std::string_view` s eksplicitnom dužinom.
 
 ## Pokretanje dugmetom u VS Code
 
@@ -108,6 +126,17 @@ Opis pokretanja prati [službene CMake Tools upute](https://github.com/microsoft
 
 ### Ako pokretanje ne uspije
 
+- Ako editor označi `cannot open source file "stream_hh/universal_hash.hpp"`,
+  pokreni **CMake: Configure**. IntelliSense čita compiler i include putanje
+  direktno iz `build/compile_commands.json`; VS Code konfiguracija uključuje
+  njegovo generisanje. CMake Tools se i dalje koristi za build i pokretanje.
+  Ako oznaka ostane nakon konfiguracije, pokreni **C/C++: Reset IntelliSense
+  Database**, a zatim **Developer: Reload Window**. Za ručnu konfiguraciju:
+
+  ```powershell
+  cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  ```
+
 - Ako u terminalu piše **C/C++: gcc.exe build active file** i pojavljuje se
   `undefined reference` na `std::cout` ili C++ stream operatore, pokrenut je
   zaseban build aktivne datoteke pomoću `gcc.exe`, bez potrebnog povezivanja
@@ -125,9 +154,9 @@ Opis pokretanja prati [službene CMake Tools upute](https://github.com/microsoft
 - Kolegica preuzima Heavy Hitters / Top-K modul.
 - Prije povezivanja modula usaglasit ćemo CMS interfejs i pravila ažuriranja,
   uz razmatranje indeksiranog min-heapa i zastarjelih CMS procjena.
-- Matematičku konstrukciju univerzalnog heširanja i njene garancije
-  razmotrit ćemo prije implementacije.
+- Za heširanje je usvojena dot-product porodica modulo prostog broja;
+  dokaz, ograničenja i pseudorandom model opisani su u `ODLUKE.md`.
 
-Direktorije `include/stream_hh/`, `src/` i `tests/` dodat ćemo kada dođu
-odgovarajući implementacijski koraci. Svaki korak zahtijeva pregled i
+Direktoriji `include/stream_hh/`, `src/` i `tests/` sada sadrže samo heširanje
+i njegove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
