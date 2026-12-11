@@ -21,7 +21,7 @@ include(CTest)
 if(BUILD_TESTING)
     add_test(NAME demo_smoke COMMAND stream_hh_demo)
     set_tests_properties(demo_smoke PROPERTIES
-        PASS_REGULAR_EXPRESSION "stream-heavy-hitters: build OK"
+        PASS_REGULAR_EXPRESSION "stream-heavy-hitters: interaktivni Top-K"
     )
     add_executable(stream_hh_tests tests/test_universal_hash.cpp)
     target_link_libraries(stream_hh_tests PRIVATE stream_hh)

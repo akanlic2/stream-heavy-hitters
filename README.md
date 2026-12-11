@@ -5,12 +5,19 @@ Cilj je približno brojanje učestalosti pomoću Count-Min Sketch strukture
 i pronalaženje Heavy Hitters / Top-K elemenata u tokovima podataka.
 Dogovorena arhitektura opisana je u [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Implementirani su početna infrastruktura, univerzalno heširanje stringova
-i Count-Min Sketch, uz konzolnu demonstraciju i automatizovane testove.
-Heavy Hitters modul još nije implementiran. Odluke, matematičko obrazloženje i evidencija
-provjera nalaze se u [ODLUKE.md](ODLUKE.md).
-Savjeti za povezivanje kolegicinog modula nalaze se u
-[vodiču za Heavy Hitters / Top-K](HEAVY_HITTERS_VODIC.md).
+Implementirani su univerzalno heširanje stringova, Count-Min Sketch i
+Heavy Hitters / Top-K modul (indeksirani min-heap s mapom kandidata), uz
+interaktivnu konzolnu demonstraciju i automatizovane testove.
+Odluke, matematičko obrazloženje i evidencija provjera nalaze se u
+[ODLUKE.md](ODLUKE.md). Smjernice za povezivanje Top-K modula s CMS-om
+nalaze se u [vodiču za Heavy Hitters / Top-K](HEAVY_HITTERS_VODIC.md).
+
+**Ograničenje:** Top-K lista je približna. Frekvencije su CMS procjene,
+koje nikad ne potcjenjuju, ali kolizije ih mogu povećati. Modul prati
+najviše `M` kandidata, pa ključ koji je jednom izbačen ili nikad nije ušao
+ne može se vratiti u listu sve dok ponovo ne prestigne najslabijeg kandidata.
+Ne garantujemo tačno članstvo ni redoslijed Top-K liste; ovo nije
+Space-Saving algoritam.
 
 ## Potrebni alati
 
@@ -44,25 +51,57 @@ Kod Visual Studio generatora aplikacija je obično u
 `build/Debug/stream_hh_demo.exe`. Generator se bira pri prvoj konfiguraciji;
 za drugi generator koristi drugi build direktorij ili ukloni prethodni build.
 
-Očekivani ispis:
+### Interaktivna demonstracija
+
+Program na početku traži `K`, broj adresa u Top-K listi. Zatim u petlji
+čita jednu IP adresu po liniji i nakon svake ispisuje CMS procjenu za tu
+adresu i trenutnu približnu Top-K listu. Kraj: **Ctrl+Z pa Enter** na
+Windowsu, **Ctrl+D** na Linuxu.
+
+Ostali parametri su konstante na vrhu `app/main.cpp` i mijenjaju se ručno:
+
+| Konstanta | Vrijednost | Značenje |
+|---|---|---|
+| `candidates_per_k` | 4 | broj praćenih kandidata `M = 4 * K` |
+| `seed` | 42 | seed heš funkcija; isti seed daje iste rezultate |
+| `cms_width` | 257 | širina CMS-a `w`, prost broj >= 257 |
+| `cms_depth` | 5 | dubina CMS-a `d` |
+| `max_key_length` | 256 | najduži ključ u bajtovima |
+
+Primjer sesije (ulaz je unesen nakon promptova; prikazan je kraj):
 
 ```text
-stream-heavy-hitters: build OK
-UniversalHash: key=192.0.2.0, width=257, column=249
-CMS: width=257, depth=5, total_count=6
-CMS estimate: key=192.0.2.0, count=3
-CMS estimate: key=192.0.2.1, count=2
-CMS estimate: key=192.0.2.2, count=1
+K, broj adresa u Top-K listi: 2
+Konfiguracija: K=2, M=8, seed=42, w=257, d=5, max. duzina kljuca=256 B
+...
+IP adresa: 192.0.2.1
+Procijenjen broj pojavljivanja (CMS): 3
+Priblizna Top-2 lista (CMS procjene):
+  1. 192.0.2.1  3
+  2. 10.0.0.1  1
+
+IP adresa: 10.0.0.1
+Procijenjen broj pojavljivanja (CMS): 2
+Priblizna Top-2 lista (CMS procjene):
+  1. 192.0.2.1  3
+  2. 10.0.0.1  2
 ```
 
-Prikazana kolona dobijena je za seed `42` u provjerenom GCC/libstdc++ okruženju.
-Druga implementacija standardne biblioteke može dati drugi rezultat.
+Razmaci s krajeva linije se uklanjaju, a prazne linije preskaču. Adresa
+se ne validira niti normalizuje: `010.0.0.1` i `10.0.0.1` su različiti
+ključevi. Isti program radi i za druge vrste ključeva, npr. hashtagove.
+Prikazane procjene dobijene su za seed `42` u provjerenom GCC/libstdc++
+okruženju; druga implementacija standardne biblioteke može dati drugi rezultat.
 
-Test `demo_smoke` provjerava da se aplikacija može pokrenuti i ispisati
-početnu poruku. Test `universal_hash` provjerava heširanje i validaciju
-parametara. Test `count_min_sketch` provjerava CMS operacije, kolizije,
-validaciju i poređenje s referentnim brojanjem po redovima. Testiranje se
-može isključiti opcijom `-DBUILD_TESTING=OFF`.
+### Testovi
+
+Test `demo_smoke` pokreće aplikaciju i provjerava početnu poruku.
+Test `universal_hash` provjerava heširanje i validaciju parametara.
+Test `count_min_sketch` provjerava CMS operacije, kolizije, validaciju i
+poređenje s referentnim brojanjem po redovima. Test `heavy_hitters`
+provjerava pravila prijema i zamjene kandidata, jednake procjene, granice
+`k`, invarijante heapa i poređenje heapa s referentnim modelom.
+Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
 
 Primjer upotrebe biblioteke:
 
@@ -96,8 +135,28 @@ Ukupan broj ažuriranja nije zbir cijele matrice: svako pojavljivanje se
 računa samo jednom. Dubina `d` mora biti barem 1. Dimenzije se zadaju
 direktno; nema automatske konstrukcije iz greške i pouzdanosti.
 
-CMS ne čuva identitete ključeva i ne vraća Top-K listu. To ostaje zadatak
+CMS ne čuva identitete ključeva i ne vraća Top-K listu. To je zadatak
 Heavy Hitters modula.
+
+Primjer Heavy Hitters modula:
+
+```cpp
+#include <stream_hh/heavy_hitters.hpp>
+
+stream_hh::HeavyHitters hh{8, 42}; // M kandidata, seed; ostalo kao kod CMS-a
+hh.process("192.0.2.1");           // jedno pojavljivanje
+hh.process("192.0.2.1");
+hh.process("10.0.0.1");
+const auto top = hh.top_k(2);      // [{"192.0.2.1", 2}, {"10.0.0.1", 1}]
+```
+
+`HeavyHitters` sadrži vlastiti CMS i jedini ga ažurira, pa aplikacija ne
+smije posebno pozivati `cms.update`. `process` ažurira CMS i zatim prema
+novoj procjeni ažurira kandidata, dodaje novog ili zamjenjuje najslabijeg
+kandidata ako je nova procjena strogo veća. `top_k(k)` ponovo računa CMS
+procjene svih kandidata i vraća ih sortirane opadajuće, a jednake procjene
+rastuće po ključu. Uslovi su `0 <= k <= M`; heap se pri tome ne mijenja.
+Pravila i ograničenja opisana su u [ODLUKE.md](ODLUKE.md), odjeljak 8.
 
 ## Pokretanje dugmetom u VS Code
 
@@ -141,10 +200,16 @@ Alternativno, otvori **CMake** panel u lijevoj bočnoj traci. U prikazu projekta
    uz stavku **Launch**, klikni dugme **▶ Run Without Debugging**.
    Ako se pojavi izbor programa, odaberi **stream_hh_demo**.
 
-CMake Tools prije pokretanja automatski izgradi program. Ispis
-`stream-heavy-hitters: build OK` pojavljuje se u VS Code terminalu.
+CMake Tools prije pokretanja automatski izgradi program. Program se
+pokreće u VS Code terminalu, gdje se unose `K` i IP adrese.
 Istu radnju možeš pokrenuti komandom **CMake: Run Without Debugging**
 iz Command Palette.
+
+Za unos koristi pokretanje **bez debuggera** (terminal). Postojeća
+debug konfiguracija ima `"externalConsole": false`, pa se ispis pod
+debuggerom prikazuje u Debug Console, koja nije namijenjena unosu u
+program. Za interaktivno debugiranje postavi `"externalConsole": true`
+u `.vscode/launch.json` (nije provjereno u ovom okruženju).
 
 Code Runner ekstenzija nije potrebna. Za standardno pokretanje koristi
 konfiguraciju **stream_hh_demo (CMake)**; opcije **build active file**
@@ -175,18 +240,23 @@ Opis pokretanja prati [službene CMake Tools upute](https://github.com/microsoft
 - Poruka koja spominje `cmakeDebugType`, `script` i `scriptPath` odnosi se
   na debugger za CMake skripte. Za pokretanje naše aplikacije koristi
   **CMake: Run Without Debugging** ili isto CMake dugme **▶**.
-- Program nakon ispisa odmah završava. To je očekivano: početna aplikacija
-  samo ispisuje poruku i vraća izlazni kod `0`. Poruka ostaje u terminalu.
+- Program čeka unos i ne završava sam. To je očekivano: završava se krajem
+  ulaza (**Ctrl+Z** pa Enter na Windowsu, **Ctrl+D** na Linuxu).
 
 ## Postepeni razvoj i podjela rada
 
-- U ovoj saradnji razvijamo univerzalno heširanje stringova i Count-Min Sketch.
-- Kolegica preuzima Heavy Hitters / Top-K modul.
-- Prije povezivanja modula usaglasit ćemo CMS interfejs i pravila ažuriranja,
-  uz razmatranje indeksiranog min-heapa i zastarjelih CMS procjena.
+- Univerzalno heširanje stringova i Count-Min Sketch: jedan član tima.
+- Heavy Hitters / Top-K modul: kolegica, prema
+  [vodiču](HEAVY_HITTERS_VODIC.md).
 - Za heširanje je usvojena dot-product porodica modulo prostog broja;
   dokaz, ograničenja i pseudorandom model opisani su u `ODLUKE.md`.
+- Za zastarjele prioritete kandidata usvojena je politika osvježavanja
+  samo pri ponovnom pojavljivanju ključa (`ODLUKE.md`, odjeljak 8).
 
-Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS
-i njihove testove. Svaki korak zahtijeva pregled i
+Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
+Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
+
+Još nije urađeno: test s namjernom kolizijom kandidata, poređenje s
+egzaktnim brojanjem na većem toku (npr. Recall@K) i demonstracija na
+drugom domenu podataka.
