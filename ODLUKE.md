@@ -325,3 +325,134 @@ preduslova klase `UniversalHash`, bez oslanjanja na pozivaoca. To je odluka
 o odgovornosti klase, a ne tvrdnja da je buduća samostalna upotreba potrebna.
 Prihvatamo ponovljenu provjeru pri konstrukciji nekoliko redova kako ne
 bismo uvodili dodatne interfejse ili neprovjeren javni konstruktor.
+
+## 8. Heavy Hitters / Top-K — 5. 12. 2026.
+
+Modul je implementirala kolegica prema [vodiču](HEAVY_HITTERS_VODIC.md).
+Dodane su datoteke `include/stream_hh/heavy_hitters.hpp`,
+`src/heavy_hitters.cpp` i `tests/test_heavy_hitters.cpp`, uz CMake test
+`heavy_hitters`. Ovaj odjeljak evidentira odluke koje su u kodu donesene
+za otvorena pitanja iz vodiča.
+
+### Vlasništvo nad CMS-om
+
+`HeavyHitters` sadrži `CountMinSketch` kao član i jedini ga ažurira.
+Aplikacija za svaki element poziva samo `process(key)`, koji poziva
+`cms.update` tačno jednom. Poslije `N` uspješno obrađenih elemenata
+`total_count` je `N`, a ne `2N`. CMS je dostupan izvana samo za čitanje.
+
+### Indeksirani min-heap
+
+`CandidateHeap` čuva najviše `M` kandidata (`M >= 1`, zadaje se u
+konstruktoru) u `vector<Candidate>`, gdje kandidat ima vlastiti
+`std::string` ključ i `uint64_t` prioritet. Vektor predstavlja binarno
+stablo preko indeksa: djeca od `i` su `2i+1` i `2i+2`, a roditelj
+`(i-1)/2`. Mapa `unordered_map<string, size_t>` čuva poziciju svakog
+ključa u vektoru, pa se kandidat nalazi bez linearne pretrage.
+
+- Poredak: manji prioritet je manji; kod jednakih prioriteta manji je
+  leksikografski manji ključ. Korijen je najslabiji kandidat, a heap je
+  deterministički za isti tok.
+- `insert` dodaje na kraj i radi `sift_up`. Ako upis u mapu ne uspije,
+  element se uklanja iz vektora.
+- `increase_priority` dozvoljava samo rast i radi samo `sift_down`:
+  veći prioritet ne može narušiti odnos s roditeljem.
+- `replace_min` zamjenjuje korijen i radi `sift_down`. Sama metoda ne
+  poredi prioritete; uslov prijema provjerava `HeavyHitters`.
+- Svaka zamjena prolazi kroz `swap_nodes`, koji odmah ažurira oba indeksa
+  u mapi. `check_invariants` provjerava veličinu, mapu i heap svojstvo.
+
+`std::priority_queue` nije korišten jer nema ažuriranje prioriteta
+proizvoljnog elementa.
+
+### Pravilo obrade elementa
+
+`process(key)`: `cms.update(key)`, zatim `estimate = cms.estimate(key)`.
+
+1. Ključ je kandidat: prioritet postaje `estimate`. Kod jediničnih
+   ažuriranja CMS procjena ne opada, pa je to uvijek povećanje ili jednakost.
+2. Ključ nije kandidat, heap nije pun: dodaje se s prioritetom `estimate`.
+3. Heap je pun: korijen se zamjenjuje samo ako je `estimate` strogo veći
+   od prioriteta korijena. Pri jednakosti ostaje postojeći kandidat.
+   Inače je ključ zabilježen samo u CMS-u.
+
+Novi kandidat ulazi s procjenom koja uključuje i njegova ranija
+pojavljivanja, jer ih je CMS već prebrojao. Ako `cms.update` baci izuzetak
+(predug ključ, overflow), kandidati ostaju nepromijenjeni.
+
+### Zastarjeli prioriteti: usvojena politika 1
+
+Prioritet kandidata osvježava se samo kada stigne baš taj ključ. Ažuriranje
+drugog ključa može kolizijom povećati CMS procjenu kandidata, a da se to ne
+upiše u heap. Zato korijen nije nužno kandidat s najmanjom trenutnom CMS
+procjenom i odluka o izbacivanju je dodatno približna. Prihvaćena je
+jednostavnost: obrada elementa ne zavisi od `M`, osim kroz `O(log M)`
+operacije heapa. Ne tvrdimo da heap predstavlja minimum trenutnih procjena.
+
+### Vraćanje Top-K
+
+`K` se ne čuva u objektu; zadaje se pri pozivu `top_k(k)`. Uslovi su
+`k = 0` daje praznu listu, a `k > M` izaziva `invalid_argument`.
+`top_k` kopira kandidate, za svakog ponovo računa CMS procjenu, sortira
+opadajuće po procjeni i rastuće po ključu, te vraća najviše `k` elemenata.
+Heap se ne mijenja. Svježe procjene ne vraćaju ranije izbačene ključeve:
+rezultat je približna Top-K lista bez garancije tačnog članstva i redoslijeda.
+
+### Složenost i memorija
+
+Za ključ dužine `n`: `process` ima `O(d*(n+1) + log M)` uz očekivano
+vrijeme operacija mape; `top_k` ima `O(M*d*L + M log M)`. Kandidati
+zauzimaju prostor ograničen sa `M` i dužinom ključeva (vektor, mapa i dvije
+kopije svakog ključa), uz trošak kontejnera.
+
+### Testovi
+
+Testovi pokrivaju ponovljeni ključ bez duplikata, `total_count == N`,
+`M = 1`, zamjenu korijena, jednake procjene, granice `k = 0`, `k = M` i
+`k > M`, nepromijenjen heap poslije `top_k`, predug ključ, neispravnu
+konstrukciju i sve izuzetke heapa. Nasumični test izvodi 20.000 operacija
+nad heapom i nakon svake ga poredi sa `std::map` modelom.
+
+Nekoliko testova pretpostavlja da za seed 42 nema kolizija među korištenim
+ključevima; `test_equal_estimates` to eksplicitno provjerava.
+
+### Otvoreno nakon pregleda
+
+- Nema testa s namjernom kolizijom koja povećava procjenu kandidata koji
+  se nije ponovo pojavio, kao ni adversarial toka s kasnim popularnim ključem.
+- `replace_min` briše stari ključ iz mape prije kopiranja novog ključa;
+  neuspjela alokacija tada bi narušila usklađenost mape i vektora.
+- `contains` i `increase_priority` alociraju `std::string` pri svakom
+  traženju; heterogeni lookup iz C++20 to bi izbjegao.
+
+## 9. Interaktivna demonstracija — 11. 12. 2026.
+
+`app/main.cpp` je zamijenjen interaktivnim programom koji koristi
+`HeavyHitters`. Raniji ispis heširanja i CMS-a uklonjen je; te komponente
+pokrivaju njihovi testovi.
+
+- Na početku se traži samo `K`, cijeli broj od 1 do 1.000.000. Neispravan
+  unos se ponovo traži.
+- Ostali parametri su konstante na vrhu `main.cpp`, za ručnu izmjenu:
+  `M = 4K`, seed 42, `w = 257`, `d = 5`, limit ključa 256 bajtova.
+- Program zatim u petlji čita jednu IP adresu po liniji, poziva `process`,
+  ispisuje CMS procjenu za tu adresu i trenutnu Top-K listu.
+- Petlja traje do kraja ulaza (Ctrl+Z pa Enter na Windowsu, Ctrl+D na
+  Linuxu). Na kraju se ispisuje broj obrađenih elemenata.
+- Razmaci i `\r` s krajeva linije se uklanjaju, prazne linije se
+  preskaču. Adresa se ne validira niti normalizuje: biblioteka ključ tretira
+  kao niz bajtova, pa `010.0.0.1` i `10.0.0.1` ostaju različiti ključevi.
+- Odbijen unos (npr. duži od 256 bajtova) ispisuje poruku, a CMS i
+  kandidati ostaju nepromijenjeni.
+
+Ručno provjereno na Windowsu, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0,
+Debug build bez compiler upozorenja, ulazom `0`, `abc`, `2`, zatim
+`192.0.2.1`, `192.0.2.2`, prazna linija, `192.0.2.1`, `  10.0.0.1  `,
+`192.0.2.1`, `10.0.0.1`. Završna lista je `192.0.2.1  3`, `10.0.0.1  2`,
+uz `Obradjeno elemenata: 6`. Kod jednakih procjena `10.0.0.1` je ispred
+`192.0.2.2`, prema pravilu za jednake procjene.
+
+Test `demo_smoke` sada traži novi početni ispis
+`stream-heavy-hitters: interaktivni Top-K`. Pod CTest-om program dobija
+kraj ulaza i normalno završava. Debug CTest: `demo_smoke`,
+`universal_hash`, `count_min_sketch`, `heavy_hitters` — 4/4 prošla.
