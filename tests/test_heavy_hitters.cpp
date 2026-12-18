@@ -1,4 +1,5 @@
 #include "stream_hh/heavy_hitters.hpp"
+#include "stream_hh/universal_hash.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -92,6 +94,84 @@ void test_equal_estimates()
     const auto top = hh.top_k(2);
     require(top.size() == 2 && top[0].key == "a" && top[1].key == "b",
             "Equal estimates must be sorted ascending by key.");
+}
+
+void test_stale_priority()
+{
+    // Politika 1 (ODLUKE.md §8): prioritet kandidata se osvježava samo kad
+    // stigne baš taj ključ. Test namjerno zavisi od načina na koji CMS izvodi
+    // seedove redova (red 0 dobija prvi izlaz mt19937_64{seed}); ako se to
+    // promijeni, pad testa je poželjan signal.
+    std::mt19937_64 generator{42};
+    const stream_hh::UniversalHash row_hash{generator(), 257, 32};
+
+    // Jedan red: među 258 ključeva bar dva moraju imati istu kolonu.
+    std::unordered_map<std::uint32_t, std::string> seen;
+    std::string x;
+    std::string y;
+    for (std::size_t i = 0; i <= 257 && x.empty(); ++i) {
+        const auto key = "key-" + std::to_string(i);
+        const auto [position, inserted] = seen.emplace(row_hash(key), key);
+        if (!inserted) {
+            x = position->second;
+            y = key;
+        }
+    }
+    require(!x.empty(), "Pigeonhole collision was not found.");
+
+    HeavyHitters hh{4, 42, 257, 1, 32};
+    hh.process(x);
+    for (int i = 0; i < 5; ++i) {
+        hh.process(y);
+    }
+
+    std::uint64_t stored = 0;
+    for (const auto& c : hh.heap().candidates()) {
+        if (c.key == x) {
+            stored = c.priority;
+        }
+    }
+    require(stored == 1, "Stored priority of x must stay stale (1).");
+    require(hh.cms().estimate(x) == 6, "x must share the counter with y.");
+
+    std::uint64_t fresh = 0;
+    for (const auto& c : hh.top_k(4)) {
+        if (c.key == x) {
+            fresh = c.priority;
+        }
+    }
+    require(fresh == 6, "top_k must report the fresh estimate of x.");
+    require(hh.heap().check_invariants(), "Invariants must hold.");
+}
+
+void test_late_popular_key()
+{
+    // Ključni uvid: x ulazi iako je tri puta odbijen, jer CMS broji i
+    // odbijena pojavljivanja; kad procjena pređe korijen, x zamjenjuje "a".
+    HeavyHitters hh{4, 42};
+    for (const char* key : {"a", "b", "c", "d"}) {
+        for (int i = 0; i < 3; ++i) {
+            hh.process(key);
+        }
+    }
+    for (const char* key : {"a", "b", "c", "d"}) {
+        require(hh.cms().estimate(key) == 3, "Test assumes no collisions for this seed.");
+    }
+    require(hh.cms().estimate("x") == 0, "Test assumes no collisions for this seed.");
+
+    for (std::uint64_t i = 1; i <= 3; ++i) {
+        hh.process("x");
+        require(hh.cms().estimate("x") == i, "Estimate of x must equal its count.");
+        require(!hh.heap().contains("x"), "x must be rejected while estimate <= 3.");
+        require(hh.heap().check_invariants(), "Invariants must hold.");
+    }
+
+    hh.process("x");
+    require(hh.heap().contains("x"), "x must enter on the fourth occurrence.");
+    require(!hh.heap().contains("a"), "Root a (smallest key on tie) must be evicted.");
+    require(hh.heap().contains("b") && hh.heap().contains("c") && hh.heap().contains("d"),
+            "b, c and d must stay.");
+    require(hh.heap().check_invariants(), "Invariants must hold.");
 }
 
 void test_top_k_bounds_and_order()
@@ -219,6 +299,8 @@ int main()
         test_capacity_one();
         test_root_replacement();
         test_equal_estimates();
+        test_stale_priority();
+        test_late_popular_key();
         test_top_k_bounds_and_order();
         test_too_long_key();
         test_invalid_construction();

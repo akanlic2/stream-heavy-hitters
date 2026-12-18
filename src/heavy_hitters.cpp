@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace stream_hh {
@@ -97,6 +98,9 @@ void CandidateHeap::increase_priority(std::string_view key, std::uint64_t new_pr
     sift_down(index); // veći prioritet znači kretanje prema listovima
 }
 
+// replace_min se oslanja na to da premještanje kandidata ne baca izuzetak.
+static_assert(std::is_nothrow_move_assignable_v<Candidate>);
+
 void CandidateHeap::replace_min(std::string key, std::uint64_t priority)
 {
     if (heap_.empty()) {
@@ -105,9 +109,12 @@ void CandidateHeap::replace_min(std::string key, std::uint64_t priority)
     if (positions_.contains(key)) {
         throw std::invalid_argument("Candidate already exists.");
     }
+    // Prva dva koraka alociraju memoriju i mogu baciti izuzetak, pa idu prije
+    // bilo kakve izmjene: ako bace, mapa i vektor ostaju kao prije poziva.
+    Candidate replacement{key, priority};
+    positions_.emplace(std::move(key), 0);
     positions_.erase(heap_[0].key);
-    heap_[0] = Candidate{key, priority};
-    positions_[std::move(key)] = 0;
+    heap_[0] = std::move(replacement);
     sift_down(0);
 }
 

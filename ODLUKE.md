@@ -415,15 +415,18 @@ nad heapom i nakon svake ga poredi sa `std::map` modelom.
 
 Nekoliko testova pretpostavlja da za seed 42 nema kolizija među korištenim
 ključevima; `test_equal_estimates` to eksplicitno provjerava.
+Testovi zastarjelog prioriteta i kasnog popularnog ključa opisani su u
+odjeljku 10.
 
 ### Otvoreno nakon pregleda
 
-- Nema testa s namjernom kolizijom koja povećava procjenu kandidata koji
-  se nije ponovo pojavio, kao ni adversarial toka s kasnim popularnim ključem.
-- `replace_min` briše stari ključ iz mape prije kopiranja novog ključa;
-  neuspjela alokacija tada bi narušila usklađenost mape i vektora.
+Sigurnost `replace_min` na izuzetke riješena je u odjeljku 10.
+Testovi zastarjelih prioriteta i kasnog popularnog ključa dodani su u
+odjeljku 10.
+
 - `contains` i `increase_priority` alociraju `std::string` pri svakom
-  traženju; heterogeni lookup iz C++20 to bi izbjegao.
+  traženju; jedno traženje u mapi ili heterogeni lookup iz C++20 to bi
+  izbjegao. Odgođeno do mjerenja brzine (odjeljak 10).
 
 ## 9. Interaktivna demonstracija — 11. 12. 2026.
 
@@ -456,3 +459,87 @@ Test `demo_smoke` sada traži novi početni ispis
 `stream-heavy-hitters: interaktivni Top-K`. Pod CTest-om program dobija
 kraj ulaza i normalno završava. Debug CTest: `demo_smoke`,
 `universal_hash`, `count_min_sketch`, `heavy_hitters` — 4/4 prošla.
+
+## 10. Cjelina A: tehnički dug i testovi — 18. 12. 2026.
+
+Izmjene su u modulu kolegice; ona ih pregleda i prihvata na primopredaji.
+
+### Sigurnost `replace_min` na izuzetke
+
+`replace_min` je ranije brisao stari ključ iz mape prije kopiranja novog
+ključa, pa bi neuspjela alokacija narušila usklađenost mape i vektora.
+Sada ima strong exception guarantee: (1) pravi privremeni `Candidate` s
+novim ključem, (2) umeće novi ključ u mapu s indeksom 0, (3) briše stari
+ključ korijena iz mape, (4) premješta privremeni kandidat u `heap_[0]`,
+(5) radi `sift_down(0)`. Samo koraci 1 i 2 alociraju; oba se izvode prije
+prve izmjene stanja, a neuspjelo umetanje jednog elementa u
+`unordered_map` po standardu nema efekta. Koraci 3–5 ne bacaju: brisanje
+i poređenje `std::string` ključeva ne bacaju, move-dodjela stringa ne
+alocira, a `sift_down` mijenja samo indekse ključeva koji već postoje u
+mapi. Između koraka 2 i 3 mapa ima jedan ključ više od vektora, ali tada
+je niko ne čita. Korak 3 je ispravan jer provjera na početku metode
+garantuje da je novi ključ različit od starog. Isti princip već koristi
+`insert`. Javni interfejs i ponašanje u normalnom slučaju nisu promijenjeni.
+
+`static_assert(std::is_nothrow_move_assignable_v<Candidate>)` pri
+kompajliranju provjerava pretpostavku koraka 4. Ako bi `Candidate` dobio
+korisnički destruktor ili kopiranje, premještanje bi se tiho pretvorilo u
+kopiju koja može baciti izuzetak; tada build pada.
+
+Neuspjela alokacija nije izvršno testirana, dosljedno odluci za overflow
+`total_count` u odjeljku 7: izazivanje `bad_alloc` zahtijevalo bi
+prilagođeni alokator i izmjenu tipova u heapu samo zbog testa. Ispravnost
+je obrazložena redoslijedom koraka, a postojeći nasumični test protiv
+`std::map` modela potvrđuje da normalno ponašanje nije promijenjeno.
+
+### Jedno traženje u mapi: odgođeno
+
+`process` poziva `contains`, pa `increase_priority`: dva traženja i dvije
+alokacije `std::string` za najčešći slučaj. Ovo je čista optimizacija
+brzine, pa se radi tek nakon prvog mjerenja propusnosti, da bi rezultat
+„prije/poslije" bio izmjeren. Način izmjene (interno `find` ili
+heterogeni lookup) dogovara se s kolegicom.
+
+### Test zastarjelog prioriteta
+
+`test_stale_priority` pokazuje da zastarjeli prioritet iz politike 1
+stvarno postoji. Uz `d = 1` rekonstruiše se heš reda 0 (prvi izlaz
+`mt19937_64{42}`) i među 258 ključeva nalazi par s istom kolonom
+(`key-10` i `key-25`, kolona 66). Poslije jednog `x` i pet `y`, sačuvani
+prioritet od `x` ostaje 1, dok su `cms().estimate(x)` i procjena u `top_k`
+jednaki 6. Test namjerno zavisi od načina izvođenja seedova redova u CMS-u.
+
+Test ne razlikuje politiku 1 od politike 2: heap u testu nije pun, pa
+nema odluke o izbacivanju, a politika 2 osvježava prioritete samo prije
+izbacivanja. Razlika između politika mjeri se eksperimentom.
+
+### Test kasnog popularnog ključa
+
+`test_late_popular_key`: uz `M = 4` i kandidate a, b, c, d s prioritetom 3
+(bez kolizija za seed 42, eksplicitno provjereno), novi ključ `x` je
+odbijen pri procjenama 1, 2 i 3, a pri četvrtom pojavljivanju (procjena 4)
+ulazi i izbacuje `a`, korijen po pravilu za jednake prioritete. `x` ulazi
+iako je tri puta odbijen jer CMS broji i odbijena pojavljivanja, pa kasni
+dolazak popularnog ključa sam po sebi ne sprječava njegov prijem.
+
+Stvarna slabost politike 1 i heurističkog prijema (malo `w`, dug tok,
+rijetki ključevi s napuhanim procjenama koji izbacuju kandidate s granice)
+nije predmet jediničnog testa; mjeri se eksperimentima s omjerom `M/K` i
+nepovoljnim redoslijedom.
+
+### Komentar u demonstraciji
+
+Komentar uz `candidates_per_k` u `app/main.cpp` pogrešno je navodio
+preporuku iz CLAUDE.md. Sada kaže da je `M = 4K` početni izbor koji
+obrazlaže eksperiment s omjerom `M/K`.
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0:
+
+```text
+Debug build: uspješan, bez compiler upozorenja
+Debug CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4 prošla
+Release build: uspješan, bez compiler upozorenja
+Release CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4 prošla
+```

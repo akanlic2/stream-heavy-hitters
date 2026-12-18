@@ -257,6 +257,5 @@ Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
 Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
 
-Još nije urađeno: test s namjernom kolizijom kandidata, poređenje s
-egzaktnim brojanjem na većem toku (npr. Recall@K) i demonstracija na
-drugom domenu podataka.
+Još nije urađeno: poređenje s egzaktnim brojanjem na većem toku
+(npr. Recall@K) i demonstracija na drugom domenu podataka.
