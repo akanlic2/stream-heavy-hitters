@@ -640,3 +640,38 @@ krajevima linija se čita ispravno, a neispravni argumenti, predug ključ,
 prazan ulaz i tuđe CSV zaglavlje se odbijaju.
 
 Eksperimenti još nisu rađeni; ovdje nema rezultata o kvalitetu algoritma.
+
+## 12. Cjelina C: generator podataka — 20. 12. 2026.
+
+`stream_hh_generate` izvlači `N` ključeva pomoću `std::discrete_distribution`
+s težinama `1 / r^s`. Ključ se zove `key-<rang>`. Broj različitih ključeva u
+toku može biti manji od broja mogućih, jer rijetki ključevi ne moraju biti
+izvučeni. Seed toka je odvojen od seeda heš funkcija, jer teorija CMS-a
+pretpostavlja tok nezavisan od njihovog izbora. Isti seed daje isti tok samo
+u istom okruženju standardne biblioteke.
+
+### Redoslijed toka
+
+`heavy_first` i `heavy_last` premještaju ključeve ranga 1–10, a redoslijed
+unutar obje grupe ostaje isti. Frekvencije se ne mijenjaju, pa su CMS
+brojači, greške i oracle recall na kraju toka jednaki za sva tri redoslijeda.
+Razlika u Recall@K zato dolazi samo od heapa.
+
+`heavy_first` je dodan uz prvobitno planirani kasni dolazak. Kasni popularni
+ključ može ući u heap jer CMS broji i odbijena pojavljivanja. Rani ključ koji
+se više ne pojavljuje zadržava zastarjeli prioritet (politika 1), pa ga može
+izbaciti rjeđi ključ s napuhanom procjenom.
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0. Debug i Release build bez
+upozorenja, CTest 8/8. Za `N = 1.000.000`, 100.000 mogućih ključeva i seed 1:
+
+| s | prvi ključ: formula / izmjereno | prvih 10: formula / izmjereno |
+|---|---|---|
+| 0,5 | 0,16 % / 0,16 % | 0,80 % / 0,82 % |
+| 1 | 8,27 % / 8,25 % | 24,23 % / 24,25 % |
+| 1,5 | 38,37 % / 38,35 % | 76,57 % / 76,59 % |
+
+Za `s = 1` su greške i oracle recall bili identični za sva tri redoslijeda.
+Ovo je provjera generatora, a ne rezultat eksperimenta.

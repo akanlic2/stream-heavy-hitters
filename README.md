@@ -142,6 +142,29 @@ Prazne linije se preskaču, a razmaci su dio ključa. Ključ duži od 256
 bajtova prekida program. Režimi imaju različite kolone, pa svaki traži svoju
 CSV datoteku. Direktorij za izlaz mora već postojati.
 
+### Generisanje tokova
+
+Program `stream_hh_generate` pravi tok po Zipfovoj raspodjeli, u kojoj ključ
+ranga `r` ima vjerovatnoću srazmjernu `1 / r^s`:
+
+```powershell
+mkdir data
+.\build-release\stream_hh_generate.exe --output data/zipf_s1.txt --length 1000000 --keys 100000 --skew 1 --seed 1
+```
+
+| Argument | Podrazumijevano | Značenje |
+|---|---|---|
+| `--output` | obavezan | izlazna datoteka; postojeća se zamjenjuje |
+| `--length` | obavezan | broj elemenata toka, `N` |
+| `--keys` | obavezan | broj mogućih ključeva |
+| `--skew` | 1 | neravnomjernost `s`, od 0 do 10 |
+| `--seed` | 1 | seed toka, nezavisan od seeda heš funkcija |
+| `--order` | `random` | `random`, `heavy_first` ili `heavy_last` |
+
+`heavy_first` i `heavy_last` premještaju ključeve ranga 1–10 na početak ili
+kraj istog toka. Direktorij `data/` se ne čuva u gitu: isti argumenti u istom
+okruženju daju isti tok.
+
 ### Testovi
 
 Test `demo_smoke` pokreće aplikaciju i provjerava početnu poruku.
@@ -152,6 +175,7 @@ provjerava pravila prijema i zamjene kandidata, jednake procjene, granice
 `k`, invarijante heapa i poređenje heapa s referentnim modelom.
 Test `eval_metrics` provjerava metrike na ručno izračunatim primjerima, a
 `eval_smoke` i `eval_speed_smoke` pokreću cijeli evaluacijski program.
+Test `generate_smoke` pravi mali tok i provjerava njegovu statistiku.
 Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
 
 Primjer upotrebe biblioteke:
@@ -308,6 +332,6 @@ Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
 Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
 
-Direktorij `evaluation/` sadrži evaluacijski program, a `examples/` mali
-ulazni tok. Još nije urađeno: generator podataka, eksperimenti na većim
+Direktorij `evaluation/` sadrži evaluacijski program i generator tokova, a
+`examples/` mali ulazni tok. Još nije urađeno: eksperimenti na većim
 tokovima i demonstracija na drugom domenu podataka.

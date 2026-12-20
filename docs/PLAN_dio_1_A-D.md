@@ -114,7 +114,7 @@ Rezultate slati kolegici čim koji stigne, ne sve odjednom na kraju. Uz svaki ek
 | E2 | Širina vs dubina | d·w ≈ konst. | greška | kompromis pri istoj memoriji | srednji |
 | E3 | Neravnomjernost | Zipf s | greška, Recall@K | veće s → bolji Top-K; s blizu 0 → loš Recall (očekivano) | visok |
 | E4 | Broj kandidata | M/K | Recall@K, oracle Recall@K | obrazlaže izbor M = 4K | visok |
-| E5 | Nepovoljan redoslijed | redoslijed toka | Recall@K, promašaji | cijena politike 1 i heurističkog prijema | srednji |
+| E5 | Nepovoljan redoslijed | redoslijed toka: `random`, `heavy_last`, `heavy_first` | Recall@K, promašaji | cijena politike 1 i heurističkog prijema | srednji |
 | E6 | Memorija | broj različitih ključeva | bajti | CMS fiksan, egzaktno raste | srednji |
 | E7 | Propusnost | N, w, d | elemenata/s | vrijeme raste s d | srednji |
 

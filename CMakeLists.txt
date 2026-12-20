@@ -17,7 +17,8 @@ add_executable(stream_hh_demo app/main.cpp)
 target_link_libraries(stream_hh_demo PRIVATE stream_hh)
 add_executable(stream_hh_eval evaluation/main.cpp evaluation/eval_metrics.cpp)
 target_link_libraries(stream_hh_eval PRIVATE stream_hh)
-set(project_targets stream_hh stream_hh_demo stream_hh_eval)
+add_executable(stream_hh_generate evaluation/generate.cpp)
+set(project_targets stream_hh stream_hh_demo stream_hh_eval stream_hh_generate)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -48,6 +49,12 @@ if(BUILD_TESTING)
         --output "${CMAKE_CURRENT_BINARY_DIR}/eval_speed_smoke.csv" --k 2 --repeats 3)
     set_tests_properties(eval_speed_smoke PROPERTIES
         PASS_REGULAR_EXPRESSION "ponavljanja=3.*CSV: red dopisan"
+    )
+    add_test(NAME generate_smoke COMMAND stream_hh_generate
+        --output "${CMAKE_CURRENT_BINARY_DIR}/generate_smoke.txt"
+        --length 1000 --keys 5 --order heavy_first)
+    set_tests_properties(generate_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "najcescih kljuceva: 100\\.00 %.*Tok upisan"
     )
     list(APPEND project_targets stream_hh_tests stream_hh_cms_tests
          stream_hh_heavy_hitters_tests stream_hh_eval_tests)
