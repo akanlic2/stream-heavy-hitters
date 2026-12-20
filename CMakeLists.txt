@@ -15,7 +15,9 @@ target_compile_features(stream_hh PUBLIC cxx_std_20)
 
 add_executable(stream_hh_demo app/main.cpp)
 target_link_libraries(stream_hh_demo PRIVATE stream_hh)
-set(project_targets stream_hh stream_hh_demo)
+add_executable(stream_hh_eval evaluation/main.cpp evaluation/eval_metrics.cpp)
+target_link_libraries(stream_hh_eval PRIVATE stream_hh)
+set(project_targets stream_hh stream_hh_demo stream_hh_eval)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -32,8 +34,23 @@ if(BUILD_TESTING)
     add_executable(stream_hh_heavy_hitters_tests tests/test_heavy_hitters.cpp)
     target_link_libraries(stream_hh_heavy_hitters_tests PRIVATE stream_hh)
     add_test(NAME heavy_hitters COMMAND stream_hh_heavy_hitters_tests)
+    add_executable(stream_hh_eval_tests tests/test_eval_metrics.cpp evaluation/eval_metrics.cpp)
+    target_include_directories(stream_hh_eval_tests PRIVATE evaluation)
+    add_test(NAME eval_metrics COMMAND stream_hh_eval_tests)
+    add_test(NAME eval_smoke COMMAND stream_hh_eval --mode accuracy
+        --input "${CMAKE_CURRENT_SOURCE_DIR}/examples/eval_tiny.txt"
+        --output "${CMAKE_CURRENT_BINARY_DIR}/eval_smoke.csv" --k 2)
+    set_tests_properties(eval_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "pogodaka 2 od 2.*CSV: red dopisan"
+    )
+    add_test(NAME eval_speed_smoke COMMAND stream_hh_eval --mode speed
+        --input "${CMAKE_CURRENT_SOURCE_DIR}/examples/eval_tiny.txt"
+        --output "${CMAKE_CURRENT_BINARY_DIR}/eval_speed_smoke.csv" --k 2 --repeats 3)
+    set_tests_properties(eval_speed_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "ponavljanja=3.*CSV: red dopisan"
+    )
     list(APPEND project_targets stream_hh_tests stream_hh_cms_tests
-         stream_hh_heavy_hitters_tests)
+         stream_hh_heavy_hitters_tests stream_hh_eval_tests)
 endif()
 
 foreach(target IN LISTS project_targets)

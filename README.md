@@ -93,6 +93,55 @@ ključevi. Isti program radi i za druge vrste ključeva, npr. hashtagove.
 Prikazane procjene dobijene su za seed `42` u provjerenom GCC/libstdc++
 okruženju; druga implementacija standardne biblioteke može dati drugi rezultat.
 
+### Evaluacija tačnosti i brzine
+
+Program `stream_hh_eval` obrađuje tok iz datoteke, ispisuje rezultate u
+konzoli i dopisuje jedan red u CSV. Za mjerenja koristi Release build:
+
+```powershell
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build-release
+ctest --test-dir build-release --output-on-failure
+```
+
+Opšti oblik komande; umjesto riječi velikim slovima upiši svoje vrijednosti:
+
+```powershell
+.\build-release\stream_hh_eval.exe --mode REZIM --input ULAZNA_DATOTEKA --output IZLAZNI_CSV --k K
+```
+
+`ULAZNA_DATOTEKA` je putanja do datoteke čije ključeve želiš prebrojati.
+Može imati bilo koju ekstenziju, ali mora biti običan tekst s jednim ključem
+po liniji, npr. jednom IP adresom ili hashtagom. Cijela linija je jedan
+ključ, pa se CSV s više kolona ne može koristiti direktno. Datoteku snimi
+kao UTF-8 bez BOM oznake.
+
+Primjeri s malim tokom `examples/eval_tiny.txt`, koji je dio projekta:
+
+```powershell
+# tačnost: poređenje s egzaktnim brojanjem
+.\build-release\stream_hh_eval.exe --mode accuracy --input examples/eval_tiny.txt --output build-release/proba_tacnost.csv --k 2
+
+# brzina: medijana više ponavljanja
+.\build-release\stream_hh_eval.exe --mode speed --input examples/eval_tiny.txt --output build-release/proba_brzina.csv --k 2 --repeats 5
+```
+
+| Argument | Podrazumijevano | Značenje |
+|---|---|---|
+| `--mode` | obavezan | `accuracy` ili `speed` |
+| `--input` | obavezan | ulazna datoteka, jedan ključ po liniji |
+| `--output` | obavezan | CSV u koji se dopisuje red |
+| `--k` | obavezan | veličina Top-K liste |
+| `--m` | `4 * K` | najveći broj kandidata, `M >= K` |
+| `--width` | 257 | širina CMS-a, prost broj >= 257 |
+| `--depth` | 5 | dubina CMS-a |
+| `--seed` | 42 | seed heš funkcija |
+| `--repeats` | 5 | broj ponavljanja, samo za `speed` |
+
+Prazne linije se preskaču, a razmaci su dio ključa. Ključ duži od 256
+bajtova prekida program. Režimi imaju različite kolone, pa svaki traži svoju
+CSV datoteku. Direktorij za izlaz mora već postojati.
+
 ### Testovi
 
 Test `demo_smoke` pokreće aplikaciju i provjerava početnu poruku.
@@ -101,6 +150,8 @@ Test `count_min_sketch` provjerava CMS operacije, kolizije, validaciju i
 poređenje s referentnim brojanjem po redovima. Test `heavy_hitters`
 provjerava pravila prijema i zamjene kandidata, jednake procjene, granice
 `k`, invarijante heapa i poređenje heapa s referentnim modelom.
+Test `eval_metrics` provjerava metrike na ručno izračunatim primjerima, a
+`eval_smoke` i `eval_speed_smoke` pokreću cijeli evaluacijski program.
 Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
 
 Primjer upotrebe biblioteke:
@@ -257,5 +308,6 @@ Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
 Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
 
-Još nije urađeno: poređenje s egzaktnim brojanjem na većem toku
-(npr. Recall@K) i demonstracija na drugom domenu podataka.
+Direktorij `evaluation/` sadrži evaluacijski program, a `examples/` mali
+ulazni tok. Još nije urađeno: generator podataka, eksperimenti na većim
+tokovima i demonstracija na drugom domenu podataka.

@@ -543,3 +543,100 @@ Debug CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4
 Release build: uspješan, bez compiler upozorenja
 Release CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4 prošla
 ```
+
+## 11. Cjelina B: evaluacijski program — 20. 12. 2026.
+
+Program `stream_hh_eval` (`evaluation/`) mjeri tačnost i brzinu na toku iz
+datoteke. Egzaktna mapa frekvencija postoji samo u njemu, nikad u biblioteci.
+Metrike su odvojene od čitanja i ispisa, pa se testiraju na ručno
+izračunatim primjerima, bez CMS-a i slučajnosti.
+
+### Definicije metrika
+
+`f(x)` je tačna frekvencija, `g(x)` CMS procjena, `N` dužina toka, a `n`
+broj različitih viđenih ključeva. Neka je `K' = min(K, n)`, a `f_K`
+frekvencija na mjestu `K'` kada se frekvencije sortiraju opadajuće.
+
+- **Apsolutna greška** je `g(x) - f(x)`. Prosjek i maksimum se računaju po
+  različitim ključevima, pa svaki ključ ima istu težinu.
+- **Prekoračenje granice** je broj ključeva s greškom većom od `epsilon * N`,
+  gdje je `epsilon = e / w`.
+- **Relativna greška** je `(g(x) - f(x)) / f(x)`, samo za teške ključeve, tj.
+  one s `f(x) >= f_K`. Zbog jednakih frekvencija može ih biti više od `K`.
+- **Recall@K** je udio pronađenih Top-K ključeva, uz pravilo u nastavku.
+- **Oracle Recall@K** je isti recall za listu dobijenu rangiranjem svih
+  viđenih ključeva po CMS procjeni. Njegova razlika u odnosu na Recall@K
+  pokazuje neto uticaj ograničenog heapa i može biti i negativna.
+
+U idealnom modelu, za fiksan ključ vrijedi `Pr[greška > epsilon * N] <= delta`,
+gdje je `delta = e^(-d)`. Zato je i očekivani udio takvih ključeva najviše
+`delta`. Jedno pokretanje je jedan izbor heš funkcija i može prekoračiti tu
+vrijednost; s `delta` se poredi prosjek preko više seedova.
+
+### Jednake frekvencije kod Recall@K
+
+Kada više ključeva ima frekvenciju `f_K`, tačna Top-K lista nije
+jedinstvena. `G` su ključevi s `f > f_K`, `E` oni s `f = f_K`, a `R`
+vraćena lista:
+
+```text
+hits = |R ∩ G| + min(|R ∩ E|, K' - |G|)
+Recall@K = hits / K'
+```
+
+To je najveće poklapanje s nekom ispravnom Top-K listom. Za frekvencije
+a=10, b=c=d=5 i `K = 2`, lista {a, c} ima recall 1, a lista {c, d} 0,5, jer
+svaka ispravna lista sadrži `a`. Razbijanje jednakosti po imenu ključa je
+odbačeno jer bi rezultat zavisio od imena, a uslov `f >= f_K` bez
+ograničenja jer bi listi {c, d} dao recall 1.
+
+Preciznost se ne računa posebno: zbog `M >= K` vraćena lista uvijek ima
+`K'` ključeva, pa je preciznost jednaka recallu.
+
+### Memorija
+
+Vrijednosti su izračunate formulama, a ne izmjerene:
+
+- CMS: `8*d*w + 4*d*L` bajtova;
+- kandidati: dvije kopije ključa i 16 bajtova po kandidatu;
+- egzaktno brojanje: ključ i 8 bajtova po različitom ključu.
+
+Posljednje dvije su donje granice, bez troška `std::string` objekata, mape i
+alokatora. CMS se s egzaktnim brojanjem poredi zajedno s kandidatima.
+
+### Mjerenje brzine
+
+Tok se prvo učita u memoriju, a mjeri se samo petlja `process`, bez diska i
+egzaktne mape. Svako ponavljanje počinje s novim `HeavyHitters` objektom,
+čija konstrukcija nije u mjerenju. Prijavljuje se medijana jer je otporna na
+pojedinačne smetnje sistema. `top_k` se mjeri odvojeno. Vrsta builda se
+upisuje u CSV; za zaključke se koristi samo Release.
+
+### Ulaz i CSV
+
+- Ulaz je tekst s jednim ključem po liniji. Uklanja se samo `\r` s kraja
+  linije, prazne linije se preskaču, a predug ključ prekida program.
+- Širina koja nije prost broj se odbija uz prijedlog prvog većeg prostog
+  broja. Program je ne mijenja sam, da parametar mjerenja uvijek bude onaj
+  koji je korisnik zadao.
+- Red se upisuje tek poslije uspješnog mjerenja. Postojeći CSV s drugačijim
+  zaglavljem se odbija.
+- Kolone su opisane u [results/README.md](results/README.md).
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0:
+
+```text
+Debug build: uspješan, bez compiler upozorenja
+Debug CTest: 7/7 prošlo
+Release build: uspješan, bez compiler upozorenja
+Release CTest: 7/7 prošlo
+```
+
+Novi testovi su `eval_metrics`, `eval_smoke` i `eval_speed_smoke`. Ručno je
+provjereno: ponovljeno mjerenje tačnosti daje isti CSV red, ulaz s Windows
+krajevima linija se čita ispravno, a neispravni argumenti, predug ključ,
+prazan ulaz i tuđe CSV zaglavlje se odbijaju.
+
+Eksperimenti još nisu rađeni; ovdje nema rezultata o kvalitetu algoritma.
