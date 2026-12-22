@@ -3,6 +3,11 @@
 CSV datoteke pravi program `stream_hh_eval`. Upute za pokretanje su u
 glavnom [README-u](../README.md). Jedan red je jedno pokretanje programa.
 
+Pitanja, hipoteze, tačne komande i tumačenje svakog eksperimenta su u
+[EKSPERIMENTI.md](EKSPERIMENTI.md). Datoteke `a2_speed.csv` i
+`update_speed.csv` imaju kolone mjerenja brzine; porede se s
+`e7_speed.csv`, red po red.
+
 ## Pravila
 
 - Jedna datoteka po eksperimentu, npr. `e1_width.csv`.

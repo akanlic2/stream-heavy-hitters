@@ -368,6 +368,7 @@ proizvoljnog elementa.
 ### Pravilo obrade elementa
 
 `process(key)`: `cms.update(key)`, zatim `estimate = cms.estimate(key)`.
+Od odjeljka 13 procjenu vraća sam update: `estimate = cms.update(key)`.
 
 1. Ključ je kandidat: prioritet postaje `estimate`. Kod jediničnih
    ažuriranja CMS procjena ne opada, pa je to uvijek povećanje ili jednakost.
@@ -426,7 +427,8 @@ odjeljku 10.
 
 - `contains` i `increase_priority` alociraju `std::string` pri svakom
   traženju; jedno traženje u mapi ili heterogeni lookup iz C++20 to bi
-  izbjegao. Odgođeno do mjerenja brzine (odjeljak 10).
+  izbjegao. Odgođeno do mjerenja brzine (odjeljak 10). Riješeno u
+  odjeljku 13 (A2).
 
 ## 9. Interaktivna demonstracija — 11. 12. 2026.
 
@@ -498,7 +500,7 @@ je obrazložena redoslijedom koraka, a postojeći nasumični test protiv
 alokacije `std::string` za najčešći slučaj. Ovo je čista optimizacija
 brzine, pa se radi tek nakon prvog mjerenja propusnosti, da bi rezultat
 „prije/poslije" bio izmjeren. Način izmjene (interno `find` ili
-heterogeni lookup) dogovara se s kolegicom.
+heterogeni lookup) dogovara se s kolegicom. Urađeno u odjeljku 13.
 
 ### Test zastarjelog prioriteta
 
@@ -675,3 +677,81 @@ upozorenja, CTest 8/8. Za `N = 1.000.000`, 100.000 mogućih ključeva i seed 1:
 
 Za `s = 1` su greške i oracle recall bili identični za sva tri redoslijeda.
 Ovo je provjera generatora, a ne rezultat eksperimenta.
+
+## 13. Cjelina D: eksperimenti, A2 i jedno heširanje — 22. 12. 2026.
+
+Pitanja, hipoteze, tačne komande, rezultati i tumačenje svakog
+eksperimenta su u [results/EKSPERIMENTI.md](results/EKSPERIMENTI.md).
+Hipoteze su zapisane prije mjerenja i poslije nisu mijenjane.
+
+### Način mjerenja
+
+- Eksperimenti tačnosti (E1–E5, E2) koriste 10 seedova heš funkcija (1–10)
+  na istom toku, jer su garancije CMS-a date preko slučajnog izbora heš
+  funkcija, a jedno pokretanje je samo jedan uzorak. Prijavljuju se
+  prosjek, minimum i maksimum po seedovima. E6 se računa formulama, a E7
+  koristi jedan seed i medijanu 5 ponavljanja.
+- E1 je podijeljen na E1a (širina uz `d = 5`) i E1b (dubina uz `w = 257`),
+  jer uz `d = 5` broj ključeva preko granice `epsilon * N` je skoro uvijek
+  0 i o vjerovatnoći `delta` govori malo.
+- Osnovni tok je Zipf, `N = 1.000.000`, 100.000 mogućih ključeva, `s = 1`,
+  seed toka 1 (80.828 različitih ključeva), uz `K = 10` i `M = 40`.
+- CSV sadrži sirove redove, jedan po pokretanju. Prosjeci se računaju
+  komandom zapisanom u bilješci, uz svaki eksperiment.
+
+Okruženje: AMD Ryzen 5 5625U (6 jezgara, L2 512 KB po jezgri, L3 16 MB),
+16 GB RAM, Windows 11, GCC 13.2.0 (MinGW-W64, ucrt), CMake 3.29.2, Ninja
+1.12.0, Release build `-O3 -DNDEBUG`, režim napajanja „Best performance".
+
+### Glavni nalazi
+
+- Prosječna greška je u svim mjerenjima ispod `N / w` i pada brže od
+  `1 / w`: s 1764,9 za `w = 257` na 58,0 za `w = 4099`.
+- Dubina smanjuje broj ključeva s velikom greškom: s 3251,1 za `d = 1` na 0
+  za `d = 5`. Recall raste s 0,10 na 0,99.
+- Uz istu memoriju CMS-a najbolji su `d = 3` do `5`; `d = 1` daje recall
+  0,1.
+- Što je raspodjela neravnomjernija, to je Top-K lakši: recall je 0,74 za
+  `s = 0,5`, a 1 za `s >= 1,25`.
+- Veći `M` ne pomaže na nasumičnom redoslijedu, ali pomaže kada teški
+  ključevi dođu na početku toka (E5: 0,87 za `M = 10`, 0,99 za `M = 40`).
+  Zato ostaje `M = 4K`.
+- Uz osnovne parametre CMS i kandidati zauzimaju 9,62 puta manje memorije
+  od donje granice egzaktnog brojanja; uz 1.000.000 mogućih ključeva 230,95
+  puta manje.
+- Prije izmjena obrada je trajala 177 ns po elementu, a heširanje je bilo
+  najskuplji dio.
+
+### A2: jedno traženje u mapi kandidata
+
+`positions_` koristi transparentni heš `KeyHash` (`is_transparent`,
+heširanje preko `std::string_view`) i `std::equal_to<>`, pa `find` i
+`contains` traže ključ bez pravljenja `std::string` kopije. Nova metoda
+`try_increase_priority` za nepostojeći ključ vraća `false` i ništa ne
+mijenja; `increase_priority` je sada omotač koji u tom slučaju baca
+`out_of_range`, kao i ranije. `process` zato za postojećeg kandidata
+traži ključ jednom umjesto dva puta. Izmjerena ušteda je oko 2 %; dio
+toga može biti razlika između sesija mjerenja, pa je to gornja procjena.
+
+### `update` vraća procjenu
+
+`CountMinSketch::update` vraća minimum povećanih brojača, jednak
+`estimate(key)` odmah poslije. To je isti broj jer `estimate` čita iste
+brojače u istim kolonama. `process` ga koristi umjesto zasebnog poziva
+`estimate`, pa ključ hešira `d` puta umjesto `2d`. `estimate` ostaje
+zasebna metoda za upit bez brojanja. Garancija na izuzetke nije
+promijenjena: overflow i predug ključ se otkrivaju prije prvog upisa.
+Povratna vrijednost nema `[[nodiscard]]`, jer je ignorisanje ispravno kada
+se samo broji.
+
+Ušteda je 12–15 ns po redu CMS-a, tj. cijena jednog heširanja. Osnovna
+postavka je oko 37 % brža. Zajedno s A2: 177 → 108 ns po elementu, odnosno
+5,6 → 9,2 miliona elemenata u sekundi.
+
+### Provjera
+
+Debug i Release build bez upozorenja, CTest 8/8. Novi testovi su
+`test_try_increase_priority` i `test_update_returns_estimate` (vraćena
+vrijednost se poredi s `estimate` poslije svakog od 3.000 povećanja, uz
+kolizije). Poslije svake od dvije izmjene E5 je ponovljen (120 pokretanja)
+i CSV je bio identičan `e5_order.csv`, pa izmjene ne mijenjaju rezultate.

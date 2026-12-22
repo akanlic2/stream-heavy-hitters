@@ -230,6 +230,19 @@ void test_heap_error_cases()
                                       "Missing key must throw.");
 }
 
+void test_try_increase_priority()
+{
+    CandidateHeap heap{2};
+    heap.insert("a", 5);
+    require(!heap.try_increase_priority("q", 9), "Missing key must return false.");
+    require(heap.size() == 1 && heap.min().priority == 5, "Missing key must not change the heap.");
+    require(heap.try_increase_priority("a", 7), "Existing key must return true.");
+    require(heap.min().priority == 7, "Priority must be updated.");
+    require_throws<std::invalid_argument>([&] { (void)heap.try_increase_priority("a", 6); },
+                                          "Decrease must throw.");
+    require(heap.check_invariants(), "Invariants must hold.");
+}
+
 void test_random_against_model()
 {
     constexpr std::size_t capacity = 16;
@@ -305,6 +318,7 @@ int main()
         test_too_long_key();
         test_invalid_construction();
         test_heap_error_cases();
+        test_try_increase_priority();
         test_random_against_model();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';

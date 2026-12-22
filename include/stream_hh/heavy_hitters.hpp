@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -31,6 +32,10 @@ public:
     // nema, invalid_argument ako bi se prioritet smanjio.
     void increase_priority(std::string_view key, std::uint64_t new_priority);
 
+    // Kao increase_priority, ali za nepostojeći ključ vraća false i ništa ne
+    // mijenja. Za postojeći ključ vraća true.
+    bool try_increase_priority(std::string_view key, std::uint64_t new_priority);
+
     // Izbacuje korijen i na njegovo mjesto upisuje novi ključ.
     // Baca logic_error ako je heap prazan, invalid_argument ako ključ već postoji.
     void replace_min(std::string key, std::uint64_t priority);
@@ -52,9 +57,18 @@ private:
     void sift_up(std::size_t index);
     void sift_down(std::size_t index);
 
+    // Heš po string_view: mapa tada traži ključ bez pravljenja std::string kopije.
+    struct KeyHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view key) const noexcept
+        {
+            return std::hash<std::string_view>{}(key);
+        }
+    };
+
     std::size_t capacity_;
     std::vector<Candidate> heap_;
-    std::unordered_map<std::string, std::size_t> positions_;
+    std::unordered_map<std::string, std::size_t, KeyHash, std::equal_to<>> positions_;
 };
 
 // Vlasnik CMS-a; jedini koji ga ažurira.
@@ -67,7 +81,7 @@ public:
                  std::size_t depth = 5,
                  std::size_t max_key_length = 256);
 
-    // Jedno pojavljivanje ključa: tačno jedan cms.update, zatim estimate.
+    // Jedno pojavljivanje ključa: tačno jedan cms.update, čiju procjenu koristi heap.
     // Predug ključ baca length_error i ne mijenja ni CMS ni kandidate.
     void process(std::string_view key);
 

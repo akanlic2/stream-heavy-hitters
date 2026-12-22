@@ -913,3 +913,186 @@ razlikuju za manje od 1 %.
 **Zaključak:** uz osnovne parametre sistem obradi oko 5,6 miliona
 elemenata u sekundi. Brzinu određuje uglavnom dubina, jer je heširanje
 najskuplji dio, a širina tek kada brojači prestanu stati u keš.
+
+## A2: jedno traženje u mapi kandidata
+
+**Izmjena:** `process` je ranije za svaki ključ pozivao `contains`, a za
+kandidata zatim i `increase_priority`. Oba poziva su pravila kopiju ključa
+kao `std::string` i tražila ga u mapi. Sada `try_increase_priority` traži
+ključ jednom, a mapa ga traži direktno po `string_view`, bez kopije.
+Detalji su u ODLUKE.md.
+
+**Kontrola ponašanja:** E5 je ponovljen s izmijenjenim kodom (120
+pokretanja). CSV je jednak `e5_order.csv` u svim redovima. CTest prolazi
+8/8 u Debug i Release buildu.
+
+**Parametri:** isti kao u E7: iste postavke, isti računar, režim napajanja
+„Best performance". Rezultati su u `a2_speed.csv`, a mjerenje prije izmjene
+je `e7_speed.csv`.
+
+**Komanda:** ista kao u E7, uz `--output results/a2_speed.csv`.
+
+**Hipoteze** (zapisane prije mjerenja):
+
+1. **Obrada je malo brža.** Ključ koji je već kandidat traži se jednom
+   umjesto dva puta, a nijedan ključ se više ne kopira samo radi traženja.
+   Heširanje u CMS-u, koje je najskuplji dio, ostaje isto. Za osnovnu
+   postavku očekujemo uštedu od nekoliko nanosekundi po elementu, tj. 2–8 %.
+2. **Ušteda je otprilike ista u nanosekundama za svaku postavku.** Izmjena
+   ne zavisi od `d`, `w` ni `N`. Zato je u procentima najveća za `d = 1`,
+   gdje je obrada najkraća, a najmanja za `d = 10`.
+
+**Obrada:**
+
+```powershell
+$before = Import-Csv results/e7_speed.csv
+$after = Import-Csv results/a2_speed.csv
+0..($before.Count - 1) | ForEach-Object {
+    $b = $before[$_]
+    $a = $after[$_]
+    $nsBefore = 1e9 * [double]$b.process_median_s / [double]$b.n_total
+    $nsAfter = 1e9 * [double]$a.process_median_s / [double]$a.n_total
+    [pscustomobject]@{
+        tok = $a.dataset
+        w = $a.width
+        d = $a.depth
+        ns_prije = [math]::Round($nsBefore, 1)
+        ns_poslije = [math]::Round($nsAfter, 1)
+        usteda_ns = [math]::Round($nsBefore - $nsAfter, 1)
+        usteda_pct = [math]::Round(100 * ($nsBefore - $nsAfter) / $nsBefore, 1)
+        najkrace_ms = [math]::Round(1000 * [double]$a.process_min_s, 1)
+        najduze_ms = [math]::Round(1000 * [double]$a.process_max_s, 1)
+    }
+} | Format-Table *
+```
+
+**Rezultati** (ns po elementu, medijana 5 ponavljanja):
+
+| tok | w | d | prije (E7) | poslije (A2) | ušteda |
+|---|---|---|---|---|---|
+| osnovni | 257 | 1 | 67,2 | 65,9 | 1,2 ns (1,8 %) |
+| osnovni | 257 | 2 | 97,8 | 95,8 | 2,0 ns (2,1 %) |
+| osnovni | 257 | 3 | 128,6 | 125,0 | 3,6 ns (2,8 %) |
+| osnovni | 257 | 5 | 177,2 | 173,0 | 4,2 ns (2,4 %) |
+| osnovni | 257 | 8 | 250,0 | 245,2 | 4,7 ns (1,9 %) |
+| osnovni | 257 | 10 | 300,4 | 294,9 | 5,5 ns (1,8 %) |
+| osnovni | 257 | 5 | 176,9 | 171,8 | 5,1 ns (2,9 %) |
+| osnovni | 4099 | 5 | 178,9 | 173,6 | 5,3 ns (3,0 %) |
+| osnovni | 65537 | 5 | 186,2 | 181,7 | 4,4 ns (2,4 %) |
+| osnovni | 1048583 | 5 | 228,5 | 227,2 | 1,3 ns (0,6 %) |
+| `n100000` | 257 | 5 | 179,0 | 174,2 | 4,8 ns (2,7 %) |
+| osnovni | 257 | 5 | 176,6 | 173,6 | 3,0 ns (1,7 %) |
+| `n10000000` | 257 | 5 | 176,0 | 171,0 | 5,0 ns (2,8 %) |
+
+Ušteda je zaokružena iz neokruženih vrijednosti, pa se može razlikovati
+za 0,1 ns od razlike prikazanih brojeva.
+
+**Tumačenje:**
+
+1. **Potvrđeno, na donjoj granici: obrada je malo brža.** Za osnovnu
+   postavku, mjerenu tri puta, ušteda je 3,0–5,1 ns po elementu, u
+   prosjeku oko 2,3 %. Obrada miliona elemenata traje oko 4 ms kraće.
+2. **Nije potvrđeno: ušteda nije ista za svaku dubinu.** Raste s 1,2 ns
+   za `d = 1` na 5,5 ns za `d = 10`, a u procentima je svuda oko 2 %.
+   Izmjena ne dira CMS, pa ovakav obrazac upućuje na to da je dio razlike
+   opšte ubrzanje cijelog programa. Mogući uzroci su različita sesija
+   mjerenja i drugačiji raspored koda poslije ponovnog kompajliranja.
+   Kontrola šuma iz E7 mjerila je razlike unutar jedne sesije, a ne
+   između dvije.
+
+**Zaključak:** izmjena daje stvarno, ali malo ubrzanje: kod radi strogo
+manje posla, jedno traženje umjesto dva i bez kopiranja ključa. Izmjereno
+je oko 2 %, ali se iz ovih mjerenja ne može razdvojiti koliko od toga
+dolazi od izmjene, a koliko od razlike između sesija, pa je to gornja
+procjena. Mali efekat je u skladu s E7: mapa kandidata je mali dio
+vremena, a najskuplje je heširanje u CMS-u.
+
+## Jedno heširanje po elementu
+
+**Izmjena:** `CountMinSketch::update` sada vraća novu procjenu, jednaku
+`estimate(key)` odmah poslije povećanja. `process` je ranije pozivao
+`update` i zatim `estimate`, pa je svaki ključ heširao `2d` puta. Sada ga
+hešira `d` puta. `estimate` ostaje zasebna metoda. Detalji su u ODLUKE.md.
+
+**Kontrola ponašanja:** E5 je ponovljen s izmijenjenim kodom (120
+pokretanja). CSV je jednak `e5_order.csv` u svim redovima. CTest prolazi
+8/8 u Debug i Release buildu.
+
+**Parametri:** isti kao u E7 i A2. Rezultati su u `update_speed.csv`, a
+mjerenje prije ove izmjene je `a2_speed.csv`.
+
+**Komanda:** ista kao u E7, uz `--output results/update_speed.csv`.
+
+**Hipoteze** (zapisane prije mjerenja):
+
+1. **Ušteda raste s dubinom.** Uklonjeno je jedno heširanje po redu, a
+   jedno heširanje košta oko 12–15 ns (pola cijene reda iz E7). Očekujemo
+   uštedu od oko `d × 12–15` ns po elementu: oko 12–15 ns za `d = 1` i oko
+   120–150 ns za `d = 10`.
+2. **Za osnovnu postavku obrada je oko 35–43 % brža.** Od oko 173 ns po
+   elementu očekujemo oko 100–113 ns, tj. oko 9–10 miliona elemenata u
+   sekundi umjesto oko 5,8 miliona.
+3. **Uz `d = 5` ušteda u nanosekundama je otprilike ista za svaku širinu i
+   dužinu toka.** Broj uklonjenih heširanja zavisi samo od `d`.
+
+**Obrada:**
+
+```powershell
+$before = Import-Csv results/a2_speed.csv
+$after = Import-Csv results/update_speed.csv
+0..($before.Count - 1) | ForEach-Object {
+    $b = $before[$_]
+    $a = $after[$_]
+    $nsBefore = 1e9 * [double]$b.process_median_s / [double]$b.n_total
+    $nsAfter = 1e9 * [double]$a.process_median_s / [double]$a.n_total
+    [pscustomobject]@{
+        tok = $a.dataset
+        w = $a.width
+        d = $a.depth
+        ns_prije = [math]::Round($nsBefore, 1)
+        ns_poslije = [math]::Round($nsAfter, 1)
+        usteda_ns = [math]::Round($nsBefore - $nsAfter, 1)
+        usteda_pct = [math]::Round(100 * ($nsBefore - $nsAfter) / $nsBefore, 1)
+        miliona_po_s = [math]::Round([double]$a.elements_per_second / 1e6, 2)
+        najkrace_ms = [math]::Round(1000 * [double]$a.process_min_s, 1)
+        najduze_ms = [math]::Round(1000 * [double]$a.process_max_s, 1)
+    }
+} | Format-Table *
+```
+
+**Rezultati** (ns po elementu, medijana 5 ponavljanja):
+
+| tok | w | d | prije (A2) | poslije | ušteda | miliona el./s |
+|---|---|---|---|---|---|---|
+| osnovni | 257 | 1 | 65,9 | 53,5 | 12,5 ns (18,9 %) | 18,70 |
+| osnovni | 257 | 2 | 95,8 | 69,0 | 26,9 ns (28,0 %) | 14,50 |
+| osnovni | 257 | 3 | 125,0 | 81,3 | 43,7 ns (35,0 %) | 12,30 |
+| osnovni | 257 | 5 | 173,0 | 107,8 | 65,2 ns (37,7 %) | 9,27 |
+| osnovni | 257 | 8 | 245,2 | 147,6 | 97,6 ns (39,8 %) | 6,77 |
+| osnovni | 257 | 10 | 294,9 | 174,7 | 120,3 ns (40,8 %) | 5,73 |
+| osnovni | 257 | 5 | 171,8 | 109,4 | 62,4 ns (36,3 %) | 9,14 |
+| osnovni | 4099 | 5 | 173,6 | 108,5 | 65,2 ns (37,5 %) | 9,22 |
+| osnovni | 65537 | 5 | 181,7 | 113,0 | 68,7 ns (37,8 %) | 8,85 |
+| osnovni | 1048583 | 5 | 227,2 | 155,6 | 71,5 ns (31,5 %) | 6,43 |
+| `n100000` | 257 | 5 | 174,2 | 110,2 | 64,0 ns (36,7 %) | 9,07 |
+| osnovni | 257 | 5 | 173,6 | 109,1 | 64,5 ns (37,1 %) | 9,16 |
+| `n10000000` | 257 | 5 | 171,0 | 107,6 | 63,4 ns (37,1 %) | 9,30 |
+
+**Tumačenje:**
+
+1. **Potvrđeno: ušteda raste s dubinom.** Svaki red uštedi 12,0–14,6 ns,
+   koliko košta jedno heširanje: ukupno 12,5 ns za `d = 1` i 120,3 ns za
+   `d = 10`. Razlika između sesija bi ubrzala sve za isti procenat, a ne u
+   koracima po broju redova, pa ubrzanje dolazi od izmjene.
+2. **Potvrđeno: osnovna postavka je oko 37 % brža.** U tri mjerenja
+   ušteda je 36,3–37,7 %, a jedan element košta 108–109 ns umjesto oko
+   173 ns. Sistem obradi 9,1–9,3 miliona elemenata u sekundi.
+3. **Potvrđeno: uz `d = 5` ušteda je otprilike ista za svaku širinu i
+   dužinu toka.** Iznosi 63,4–64,5 ns za tri dužine toka i 65,2–71,5 ns za
+   četiri širine. Za `w = 1048583` je u procentima najmanja (31,5 %), jer
+   dio vremena odlazi na čekanje memorije, koje izmjena ne mijenja.
+
+**Zaključak:** uklanjanje drugog heširanja ubrzalo je obradu za oko 37 %,
+a rezultati su ostali identični. Zajedno s A2 osnovna postavka je prešla s
+177 ns (E7) na oko 108 ns po elementu, tj. s 5,6 na 9,2 miliona elemenata
+u sekundi. Ovo potvrđuje nalaz E7 da je heširanje najskuplji dio obrade.

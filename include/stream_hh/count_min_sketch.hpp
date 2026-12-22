@@ -18,8 +18,9 @@ public:
                             std::size_t depth = 5,
                             std::size_t max_key_length = 256);
 
-    // Dodaje jedno pojavljivanje. Predug ključ ili overflow ne mijenjaju stanje.
-    void update(std::string_view key);
+    // Dodaje jedno pojavljivanje i vraća novu procjenu, istu kao estimate(key)
+    // odmah poslije. Predug ključ ili overflow ne mijenjaju stanje.
+    std::uint64_t update(std::string_view key);
 
     // Vraća minimum brojača; procjena odsutnog ključa može biti pozitivna.
     [[nodiscard]] std::uint64_t estimate(std::string_view key) const;

@@ -35,19 +35,21 @@ CountMinSketch::CountMinSketch(std::uint64_t seed,
     counters_.assign(depth * static_cast<std::size_t>(width), 0);
 }
 
-void CountMinSketch::update(std::string_view key)
+std::uint64_t CountMinSketch::update(std::string_view key)
 {
     // Svaki brojač je <= total_count_, pa ovo štiti i sve brojače od overflowa.
     if (total_count_ == std::numeric_limits<std::uint64_t>::max()) {
         throw std::overflow_error("CMS total count cannot be incremented.");
     }
 
+    std::uint64_t result = std::numeric_limits<std::uint64_t>::max();
     for (std::size_t row = 0; row < hash_functions_.size(); ++row) {
         // Prvi hash odbija predug ključ prije upisa; svi redovi imaju isti limit.
         const auto column = hash_functions_[row](key);
-        ++counters_[row * width_ + column];
+        result = std::min(result, ++counters_[row * width_ + column]);
     }
     ++total_count_;
+    return result;
 }
 
 std::uint64_t CountMinSketch::estimate(std::string_view key) const
