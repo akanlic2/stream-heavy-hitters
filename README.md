@@ -19,6 +19,37 @@ ne može se vratiti u listu sve dok ponovo ne prestigne najslabijeg kandidata.
 Ne garantujemo tačno članstvo ni redoslijed Top-K liste; ovo nije
 Space-Saving algoritam.
 
+## Dokumenti
+
+| Dokument | Čemu služi |
+|---|---|
+| `README.md` | šta je projekt, kako se gradi i pokreće |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | kratak algoritamski pregled |
+| [ODLUKE.md](ODLUKE.md) | sve odluke, matematičko obrazloženje i evidencija provjera |
+| [HEAVY_HITTERS_VODIC.md](HEAVY_HITTERS_VODIC.md) | vodič za Top-K modul |
+| [results/EKSPERIMENTI.md](results/EKSPERIMENTI.md) | eksperimenti: hipoteze, komande, rezultati |
+| [results/README.md](results/README.md) | značenje kolona u CSV datotekama |
+| [docs/PLAN_dio_1_A-D.md](docs/PLAN_dio_1_A-D.md) | plan rada, napisan prije implementacije |
+
+## Rezultati ukratko
+
+Mjereno na Zipf toku od 1.000.000 elemenata (`s = 1`, 80.828 različitih
+ključeva), uz `w = 257`, `d = 5`, `K = 10` i `M = 40`, prosjek preko 10
+seedova heš funkcija:
+
+- Recall@10 je 0,99, a prosječna greška procjene 1764,9, ispod `N / w`.
+  Širina `w = 4099` smanjuje grešku na 58,0, uz recall 1.
+- CMS i kandidati zauzimaju 82,51 puta manje memorije od donje granice
+  egzaktnog brojanja.
+- Obrada traje oko 108 ns po elementu, tj. oko 9,2 miliona elemenata u
+  sekundi (Release build, AMD Ryzen 5 5625U).
+- Top-K je najteži kada je raspodjela ravnomjerna (`s = 0,5`: recall 0,74)
+  i kada teški ključevi dođu samo na početku toka uz mali `M`.
+
+Detalji, ograničenja i sve komande za ponavljanje mjerenja su u
+[results/EKSPERIMENTI.md](results/EKSPERIMENTI.md) i u
+[ODLUKE.md](ODLUKE.md), odjeljak 13.
+
 ## Potrebni alati
 
 - C++ compiler s podrškom za C++20.
@@ -203,7 +234,9 @@ const auto frequency = cms.estimate("192.0.2.1");
 const auto processed = cms.total_count(); // 2
 ```
 
-`update` dodaje jedno pojavljivanje. `estimate` vraća minimum brojača po
+`update` dodaje jedno pojavljivanje i vraća novu procjenu, istu kao
+`estimate` odmah poslije; povratnu vrijednost nije obavezno koristiti.
+`estimate` vraća minimum brojača po
 redovima i ne mijenja stanje. Procjena nikada ne potcjenjuje unesenu
 frekvenciju, ali kolizije mogu povećati i procjenu ključa koji nije unesen.
 Ukupan broj ažuriranja nije zbir cijele matrice: svako pojavljivanje se
@@ -332,6 +365,6 @@ Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
 Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
 
-Direktorij `evaluation/` sadrži evaluacijski program i generator tokova, a
-`examples/` mali ulazni tok. Još nije urađeno: eksperimenti na većim
-tokovima i demonstracija na drugom domenu podataka.
+Direktorij `evaluation/` sadrži evaluacijski program i generator tokova,
+`examples/` mali ulazni tok, a `results/` CSV rezultate eksperimenata i
+bilješke uz njih. Demonstracija na realnom skupu podataka nije urađena.

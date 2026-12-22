@@ -716,9 +716,10 @@ Okruženje: AMD Ryzen 5 5625U (6 jezgara, L2 512 KB po jezgri, L3 16 MB),
 - Veći `M` ne pomaže na nasumičnom redoslijedu, ali pomaže kada teški
   ključevi dođu na početku toka (E5: 0,87 za `M = 10`, 0,99 za `M = 40`).
   Zato ostaje `M = 4K`.
-- Uz osnovne parametre CMS i kandidati zauzimaju 9,62 puta manje memorije
-  od donje granice egzaktnog brojanja; uz 1.000.000 mogućih ključeva 230,95
-  puta manje.
+- Uz osnovni tok (100.000 mogućih ključeva) CMS i kandidati zauzimaju
+  82,51 puta manje memorije od donje granice egzaktnog brojanja; uz
+  1.000.000 mogućih ključeva 230,95 puta manje, a uz 1000 ključeva
+  egzaktno brojanje je manje (odnos 0,90).
 - Prije izmjena obrada je trajala 177 ns po elementu, a heširanje je bilo
   najskuplji dio.
 
