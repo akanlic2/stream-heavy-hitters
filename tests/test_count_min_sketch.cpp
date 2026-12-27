@@ -121,6 +121,17 @@ void test_deliberate_collision()
     throw std::runtime_error("Pigeonhole collision was not found.");
 }
 
+void test_update_returns_estimate()
+{
+    stream_hh::CountMinSketch cms{42, 257, 3};
+    for (int i = 0; i < 3000; ++i) {
+        const std::string key = "key-" + std::to_string(i % 500);
+        const std::uint64_t returned = cms.update(key);
+        require(returned == cms.estimate(key),
+                "update must return the estimate after the increment.");
+    }
+}
+
 void test_against_row_model_and_exact_counts()
 {
     constexpr std::uint64_t seed = 987;
@@ -186,6 +197,7 @@ int main()
         test_invalid_parameters();
         test_key_limits_and_failed_update();
         test_deliberate_collision();
+        test_update_returns_estimate();
         test_against_row_model_and_exact_counts();
         std::cout << "CountMinSketch: all checks passed\n";
         return 0;

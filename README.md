@@ -19,6 +19,37 @@ ne može se vratiti u listu sve dok ponovo ne prestigne najslabijeg kandidata.
 Ne garantujemo tačno članstvo ni redoslijed Top-K liste; ovo nije
 Space-Saving algoritam.
 
+## Dokumenti
+
+| Dokument | Čemu služi |
+|---|---|
+| `README.md` | šta je projekt, kako se gradi i pokreće |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | kratak algoritamski pregled |
+| [ODLUKE.md](ODLUKE.md) | sve odluke, matematičko obrazloženje i evidencija provjera |
+| [HEAVY_HITTERS_VODIC.md](HEAVY_HITTERS_VODIC.md) | vodič za Top-K modul |
+| [results/EKSPERIMENTI.md](results/EKSPERIMENTI.md) | eksperimenti: hipoteze, komande, rezultati |
+| [results/README.md](results/README.md) | značenje kolona u CSV datotekama |
+| [docs/PLAN_dio_1_A-D.md](docs/PLAN_dio_1_A-D.md) | plan rada, napisan prije implementacije |
+
+## Rezultati ukratko
+
+Mjereno na Zipf toku od 1.000.000 elemenata (`s = 1`, 80.828 različitih
+ključeva), uz `w = 257`, `d = 5`, `K = 10` i `M = 40`, prosjek preko 10
+seedova heš funkcija:
+
+- Recall@10 je 0,99, a prosječna greška procjene 1764,9, ispod `N / w`.
+  Širina `w = 4099` smanjuje grešku na 58,0, uz recall 1.
+- CMS i kandidati zauzimaju 82,51 puta manje memorije od donje granice
+  egzaktnog brojanja.
+- Obrada traje oko 108 ns po elementu, tj. oko 9,2 miliona elemenata u
+  sekundi (Release build, AMD Ryzen 5 5625U).
+- Top-K je najteži kada je raspodjela ravnomjerna (`s = 0,5`: recall 0,74)
+  i kada teški ključevi dođu samo na početku toka uz mali `M`.
+
+Detalji, ograničenja i sve komande za ponavljanje mjerenja su u
+[results/EKSPERIMENTI.md](results/EKSPERIMENTI.md) i u
+[ODLUKE.md](ODLUKE.md), odjeljak 13.
+
 ## Potrebni alati
 
 - C++ compiler s podrškom za C++20.
@@ -93,6 +124,78 @@ ključevi. Isti program radi i za druge vrste ključeva, npr. hashtagove.
 Prikazane procjene dobijene su za seed `42` u provjerenom GCC/libstdc++
 okruženju; druga implementacija standardne biblioteke može dati drugi rezultat.
 
+### Evaluacija tačnosti i brzine
+
+Program `stream_hh_eval` obrađuje tok iz datoteke, ispisuje rezultate u
+konzoli i dopisuje jedan red u CSV. Za mjerenja koristi Release build:
+
+```powershell
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build-release
+ctest --test-dir build-release --output-on-failure
+```
+
+Opšti oblik komande; umjesto riječi velikim slovima upiši svoje vrijednosti:
+
+```powershell
+.\build-release\stream_hh_eval.exe --mode REZIM --input ULAZNA_DATOTEKA --output IZLAZNI_CSV --k K
+```
+
+`ULAZNA_DATOTEKA` je putanja do datoteke čije ključeve želiš prebrojati.
+Može imati bilo koju ekstenziju, ali mora biti običan tekst s jednim ključem
+po liniji, npr. jednom IP adresom ili hashtagom. Cijela linija je jedan
+ključ, pa se CSV s više kolona ne može koristiti direktno. Datoteku snimi
+kao UTF-8 bez BOM oznake.
+
+Primjeri s malim tokom `examples/eval_tiny.txt`, koji je dio projekta:
+
+```powershell
+# tačnost: poređenje s egzaktnim brojanjem
+.\build-release\stream_hh_eval.exe --mode accuracy --input examples/eval_tiny.txt --output build-release/proba_tacnost.csv --k 2
+
+# brzina: medijana više ponavljanja
+.\build-release\stream_hh_eval.exe --mode speed --input examples/eval_tiny.txt --output build-release/proba_brzina.csv --k 2 --repeats 5
+```
+
+| Argument | Podrazumijevano | Značenje |
+|---|---|---|
+| `--mode` | obavezan | `accuracy` ili `speed` |
+| `--input` | obavezan | ulazna datoteka, jedan ključ po liniji |
+| `--output` | obavezan | CSV u koji se dopisuje red |
+| `--k` | obavezan | veličina Top-K liste |
+| `--m` | `4 * K` | najveći broj kandidata, `M >= K` |
+| `--width` | 257 | širina CMS-a, prost broj >= 257 |
+| `--depth` | 5 | dubina CMS-a |
+| `--seed` | 42 | seed heš funkcija |
+| `--repeats` | 5 | broj ponavljanja, samo za `speed` |
+
+Prazne linije se preskaču, a razmaci su dio ključa. Ključ duži od 256
+bajtova prekida program. Režimi imaju različite kolone, pa svaki traži svoju
+CSV datoteku. Direktorij za izlaz mora već postojati.
+
+### Generisanje tokova
+
+Program `stream_hh_generate` pravi tok po Zipfovoj raspodjeli, u kojoj ključ
+ranga `r` ima vjerovatnoću srazmjernu `1 / r^s`:
+
+```powershell
+mkdir data
+.\build-release\stream_hh_generate.exe --output data/zipf_s1.txt --length 1000000 --keys 100000 --skew 1 --seed 1
+```
+
+| Argument | Podrazumijevano | Značenje |
+|---|---|---|
+| `--output` | obavezan | izlazna datoteka; postojeća se zamjenjuje |
+| `--length` | obavezan | broj elemenata toka, `N` |
+| `--keys` | obavezan | broj mogućih ključeva |
+| `--skew` | 1 | neravnomjernost `s`, od 0 do 10 |
+| `--seed` | 1 | seed toka, nezavisan od seeda heš funkcija |
+| `--order` | `random` | `random`, `heavy_first` ili `heavy_last` |
+
+`heavy_first` i `heavy_last` premještaju ključeve ranga 1–10 na početak ili
+kraj istog toka. Direktorij `data/` se ne čuva u gitu: isti argumenti u istom
+okruženju daju isti tok.
+
 ### Testovi
 
 Test `demo_smoke` pokreće aplikaciju i provjerava početnu poruku.
@@ -101,6 +204,9 @@ Test `count_min_sketch` provjerava CMS operacije, kolizije, validaciju i
 poređenje s referentnim brojanjem po redovima. Test `heavy_hitters`
 provjerava pravila prijema i zamjene kandidata, jednake procjene, granice
 `k`, invarijante heapa i poređenje heapa s referentnim modelom.
+Test `eval_metrics` provjerava metrike na ručno izračunatim primjerima, a
+`eval_smoke` i `eval_speed_smoke` pokreću cijeli evaluacijski program.
+Test `generate_smoke` pravi mali tok i provjerava njegovu statistiku.
 Testiranje se može isključiti opcijom `-DBUILD_TESTING=OFF`.
 
 Primjer upotrebe biblioteke:
@@ -128,7 +234,9 @@ const auto frequency = cms.estimate("192.0.2.1");
 const auto processed = cms.total_count(); // 2
 ```
 
-`update` dodaje jedno pojavljivanje. `estimate` vraća minimum brojača po
+`update` dodaje jedno pojavljivanje i vraća novu procjenu, istu kao
+`estimate` odmah poslije; povratnu vrijednost nije obavezno koristiti.
+`estimate` vraća minimum brojača po
 redovima i ne mijenja stanje. Procjena nikada ne potcjenjuje unesenu
 frekvenciju, ali kolizije mogu povećati i procjenu ključa koji nije unesen.
 Ukupan broj ažuriranja nije zbir cijele matrice: svako pojavljivanje se
@@ -257,6 +365,6 @@ Direktoriji `include/stream_hh/`, `src/` i `tests/` sadrže heširanje, CMS,
 Heavy Hitters modul i njihove testove. Svaki korak zahtijeva pregled i
 eksplicitno prihvatanje prije prelaska na narednu komponentu.
 
-Još nije urađeno: test s namjernom kolizijom kandidata, poređenje s
-egzaktnim brojanjem na većem toku (npr. Recall@K) i demonstracija na
-drugom domenu podataka.
+Direktorij `evaluation/` sadrži evaluacijski program i generator tokova,
+`examples/` mali ulazni tok, a `results/` CSV rezultate eksperimenata i
+bilješke uz njih. Demonstracija na realnom skupu podataka nije urađena.

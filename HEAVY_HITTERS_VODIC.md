@@ -21,8 +21,8 @@ CMS interfejs:
 stream_hh::CountMinSketch cms{42, 257, 5, 256};
 // seed, širina w, broj redova d, maksimalna dužina ključa u bajtovima
 
-cms.update("192.0.2.1");             // jedno pojavljivanje
-const auto f = cms.estimate("192.0.2.1"); // procjena nakon ažuriranja
+const auto f = cms.update("192.0.2.1");   // jedno pojavljivanje; vraća novu procjenu
+const auto g = cms.estimate("192.0.2.1"); // ista procjena, bez brojanja
 const auto n = cms.total_count();     // ukupan broj uspješnih ažuriranja
 ```
 
@@ -35,9 +35,8 @@ CMS nema brisanje, reset, težinska ažuriranja ni Top-K operacije.
 Preporuka za početak: Heavy Hitters objekt čuva CMS kao svoj član, a aplikacija
 za svaki element poziva samo operaciju Heavy Hitters modula. Ta operacija:
 
-1. Poziva `cms.update(key)` tačno jednom.
-2. Poziva `cms.estimate(key)` da dobije novu procjenu.
-3. Ažurira postojeći kandidat ili odlučuje o prijemu novog kandidata.
+1. Poziva `cms.update(key)` tačno jednom i koristi procjenu koju on vraća.
+2. Ažurira postojeći kandidat ili odlučuje o prijemu novog kandidata.
 
 Izbjegavati poziv `cms.update` i u aplikaciji i u novom modulu: time bismo
 svako pojavljivanje brojali dva puta. Alternativa je vanjski CMS proslijeđen

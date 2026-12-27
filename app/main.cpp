@@ -17,7 +17,7 @@
 namespace {
 
 // Parametri koji se ne traže od korisnika. Mijenjaju se ručno ovdje.
-constexpr std::size_t candidates_per_k = 4;  // M = 4 * K (preporuka iz CLAUDE.md)
+constexpr std::size_t candidates_per_k = 4;  // M = 4 * K: početni izbor, obrazlaže ga eksperiment M/K
 constexpr std::uint64_t seed = 42;           // isti seed daje iste rezultate
 constexpr std::uint32_t cms_width = 257;     // w: prost broj >= 257
 constexpr std::size_t cms_depth = 5;         // d: broj redova / heš funkcija

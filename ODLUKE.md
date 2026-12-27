@@ -368,6 +368,7 @@ proizvoljnog elementa.
 ### Pravilo obrade elementa
 
 `process(key)`: `cms.update(key)`, zatim `estimate = cms.estimate(key)`.
+Od odjeljka 13 procjenu vraća sam update: `estimate = cms.update(key)`.
 
 1. Ključ je kandidat: prioritet postaje `estimate`. Kod jediničnih
    ažuriranja CMS procjena ne opada, pa je to uvijek povećanje ili jednakost.
@@ -415,15 +416,19 @@ nad heapom i nakon svake ga poredi sa `std::map` modelom.
 
 Nekoliko testova pretpostavlja da za seed 42 nema kolizija među korištenim
 ključevima; `test_equal_estimates` to eksplicitno provjerava.
+Testovi zastarjelog prioriteta i kasnog popularnog ključa opisani su u
+odjeljku 10.
 
 ### Otvoreno nakon pregleda
 
-- Nema testa s namjernom kolizijom koja povećava procjenu kandidata koji
-  se nije ponovo pojavio, kao ni adversarial toka s kasnim popularnim ključem.
-- `replace_min` briše stari ključ iz mape prije kopiranja novog ključa;
-  neuspjela alokacija tada bi narušila usklađenost mape i vektora.
+Sigurnost `replace_min` na izuzetke riješena je u odjeljku 10.
+Testovi zastarjelih prioriteta i kasnog popularnog ključa dodani su u
+odjeljku 10.
+
 - `contains` i `increase_priority` alociraju `std::string` pri svakom
-  traženju; heterogeni lookup iz C++20 to bi izbjegao.
+  traženju; jedno traženje u mapi ili heterogeni lookup iz C++20 to bi
+  izbjegao. Odgođeno do mjerenja brzine (odjeljak 10). Riješeno u
+  odjeljku 13 (A2).
 
 ## 9. Interaktivna demonstracija — 11. 12. 2026.
 
@@ -456,3 +461,298 @@ Test `demo_smoke` sada traži novi početni ispis
 `stream-heavy-hitters: interaktivni Top-K`. Pod CTest-om program dobija
 kraj ulaza i normalno završava. Debug CTest: `demo_smoke`,
 `universal_hash`, `count_min_sketch`, `heavy_hitters` — 4/4 prošla.
+
+## 10. Cjelina A: tehnički dug i testovi — 18. 12. 2026.
+
+Izmjene su u modulu kolegice; ona ih pregleda i prihvata na primopredaji.
+
+### Sigurnost `replace_min` na izuzetke
+
+`replace_min` je ranije brisao stari ključ iz mape prije kopiranja novog
+ključa, pa bi neuspjela alokacija narušila usklađenost mape i vektora.
+Sada ima strong exception guarantee: (1) pravi privremeni `Candidate` s
+novim ključem, (2) umeće novi ključ u mapu s indeksom 0, (3) briše stari
+ključ korijena iz mape, (4) premješta privremeni kandidat u `heap_[0]`,
+(5) radi `sift_down(0)`. Samo koraci 1 i 2 alociraju; oba se izvode prije
+prve izmjene stanja, a neuspjelo umetanje jednog elementa u
+`unordered_map` po standardu nema efekta. Koraci 3–5 ne bacaju: brisanje
+i poređenje `std::string` ključeva ne bacaju, move-dodjela stringa ne
+alocira, a `sift_down` mijenja samo indekse ključeva koji već postoje u
+mapi. Između koraka 2 i 3 mapa ima jedan ključ više od vektora, ali tada
+je niko ne čita. Korak 3 je ispravan jer provjera na početku metode
+garantuje da je novi ključ različit od starog. Isti princip već koristi
+`insert`. Javni interfejs i ponašanje u normalnom slučaju nisu promijenjeni.
+
+`static_assert(std::is_nothrow_move_assignable_v<Candidate>)` pri
+kompajliranju provjerava pretpostavku koraka 4. Ako bi `Candidate` dobio
+korisnički destruktor ili kopiranje, premještanje bi se tiho pretvorilo u
+kopiju koja može baciti izuzetak; tada build pada.
+
+Neuspjela alokacija nije izvršno testirana, dosljedno odluci za overflow
+`total_count` u odjeljku 7: izazivanje `bad_alloc` zahtijevalo bi
+prilagođeni alokator i izmjenu tipova u heapu samo zbog testa. Ispravnost
+je obrazložena redoslijedom koraka, a postojeći nasumični test protiv
+`std::map` modela potvrđuje da normalno ponašanje nije promijenjeno.
+
+### Jedno traženje u mapi: odgođeno
+
+`process` poziva `contains`, pa `increase_priority`: dva traženja i dvije
+alokacije `std::string` za najčešći slučaj. Ovo je čista optimizacija
+brzine, pa se radi tek nakon prvog mjerenja propusnosti, da bi rezultat
+„prije/poslije" bio izmjeren. Način izmjene (interno `find` ili
+heterogeni lookup) dogovara se s kolegicom. Urađeno u odjeljku 13.
+
+### Test zastarjelog prioriteta
+
+`test_stale_priority` pokazuje da zastarjeli prioritet iz politike 1
+stvarno postoji. Uz `d = 1` rekonstruiše se heš reda 0 (prvi izlaz
+`mt19937_64{42}`) i među 258 ključeva nalazi par s istom kolonom
+(`key-10` i `key-25`, kolona 66). Poslije jednog `x` i pet `y`, sačuvani
+prioritet od `x` ostaje 1, dok su `cms().estimate(x)` i procjena u `top_k`
+jednaki 6. Test namjerno zavisi od načina izvođenja seedova redova u CMS-u.
+
+Test ne razlikuje politiku 1 od politike 2: heap u testu nije pun, pa
+nema odluke o izbacivanju, a politika 2 osvježava prioritete samo prije
+izbacivanja. Razlika između politika mjeri se eksperimentom.
+
+### Test kasnog popularnog ključa
+
+`test_late_popular_key`: uz `M = 4` i kandidate a, b, c, d s prioritetom 3
+(bez kolizija za seed 42, eksplicitno provjereno), novi ključ `x` je
+odbijen pri procjenama 1, 2 i 3, a pri četvrtom pojavljivanju (procjena 4)
+ulazi i izbacuje `a`, korijen po pravilu za jednake prioritete. `x` ulazi
+iako je tri puta odbijen jer CMS broji i odbijena pojavljivanja, pa kasni
+dolazak popularnog ključa sam po sebi ne sprječava njegov prijem.
+
+Stvarna slabost politike 1 i heurističkog prijema (malo `w`, dug tok,
+rijetki ključevi s napuhanim procjenama koji izbacuju kandidate s granice)
+nije predmet jediničnog testa; mjeri se eksperimentima s omjerom `M/K` i
+nepovoljnim redoslijedom.
+
+### Komentar u demonstraciji
+
+Komentar uz `candidates_per_k` u `app/main.cpp` pogrešno je navodio
+preporuku iz CLAUDE.md. Sada kaže da je `M = 4K` početni izbor koji
+obrazlaže eksperiment s omjerom `M/K`.
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0:
+
+```text
+Debug build: uspješan, bez compiler upozorenja
+Debug CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4 prošla
+Release build: uspješan, bez compiler upozorenja
+Release CTest: demo_smoke, universal_hash, count_min_sketch, heavy_hitters — 4/4 prošla
+```
+
+## 11. Cjelina B: evaluacijski program — 20. 12. 2026.
+
+Program `stream_hh_eval` (`evaluation/`) mjeri tačnost i brzinu na toku iz
+datoteke. Egzaktna mapa frekvencija postoji samo u njemu, nikad u biblioteci.
+Metrike su odvojene od čitanja i ispisa, pa se testiraju na ručno
+izračunatim primjerima, bez CMS-a i slučajnosti.
+
+### Definicije metrika
+
+`f(x)` je tačna frekvencija, `g(x)` CMS procjena, `N` dužina toka, a `n`
+broj različitih viđenih ključeva. Neka je `K' = min(K, n)`, a `f_K`
+frekvencija na mjestu `K'` kada se frekvencije sortiraju opadajuće.
+
+- **Apsolutna greška** je `g(x) - f(x)`. Prosjek i maksimum se računaju po
+  različitim ključevima, pa svaki ključ ima istu težinu.
+- **Prekoračenje granice** je broj ključeva s greškom većom od `epsilon * N`,
+  gdje je `epsilon = e / w`.
+- **Relativna greška** je `(g(x) - f(x)) / f(x)`, samo za teške ključeve, tj.
+  one s `f(x) >= f_K`. Zbog jednakih frekvencija može ih biti više od `K`.
+- **Recall@K** je udio pronađenih Top-K ključeva, uz pravilo u nastavku.
+- **Oracle Recall@K** je isti recall za listu dobijenu rangiranjem svih
+  viđenih ključeva po CMS procjeni. Njegova razlika u odnosu na Recall@K
+  pokazuje neto uticaj ograničenog heapa i može biti i negativna.
+
+U idealnom modelu, za fiksan ključ vrijedi `Pr[greška > epsilon * N] <= delta`,
+gdje je `delta = e^(-d)`. Zato je i očekivani udio takvih ključeva najviše
+`delta`. Jedno pokretanje je jedan izbor heš funkcija i može prekoračiti tu
+vrijednost; s `delta` se poredi prosjek preko više seedova.
+
+### Jednake frekvencije kod Recall@K
+
+Kada više ključeva ima frekvenciju `f_K`, tačna Top-K lista nije
+jedinstvena. `G` su ključevi s `f > f_K`, `E` oni s `f = f_K`, a `R`
+vraćena lista:
+
+```text
+hits = |R ∩ G| + min(|R ∩ E|, K' - |G|)
+Recall@K = hits / K'
+```
+
+To je najveće poklapanje s nekom ispravnom Top-K listom. Za frekvencije
+a=10, b=c=d=5 i `K = 2`, lista {a, c} ima recall 1, a lista {c, d} 0,5, jer
+svaka ispravna lista sadrži `a`. Razbijanje jednakosti po imenu ključa je
+odbačeno jer bi rezultat zavisio od imena, a uslov `f >= f_K` bez
+ograničenja jer bi listi {c, d} dao recall 1.
+
+Preciznost se ne računa posebno: zbog `M >= K` vraćena lista uvijek ima
+`K'` ključeva, pa je preciznost jednaka recallu.
+
+### Memorija
+
+Vrijednosti su izračunate formulama, a ne izmjerene:
+
+- CMS: `8*d*w + 4*d*L` bajtova;
+- kandidati: dvije kopije ključa i 16 bajtova po kandidatu;
+- egzaktno brojanje: ključ i 8 bajtova po različitom ključu.
+
+Posljednje dvije su donje granice, bez troška `std::string` objekata, mape i
+alokatora. CMS se s egzaktnim brojanjem poredi zajedno s kandidatima.
+
+### Mjerenje brzine
+
+Tok se prvo učita u memoriju, a mjeri se samo petlja `process`, bez diska i
+egzaktne mape. Svako ponavljanje počinje s novim `HeavyHitters` objektom,
+čija konstrukcija nije u mjerenju. Prijavljuje se medijana jer je otporna na
+pojedinačne smetnje sistema. `top_k` se mjeri odvojeno. Vrsta builda se
+upisuje u CSV; za zaključke se koristi samo Release.
+
+### Ulaz i CSV
+
+- Ulaz je tekst s jednim ključem po liniji. Uklanja se samo `\r` s kraja
+  linije, prazne linije se preskaču, a predug ključ prekida program.
+- Širina koja nije prost broj se odbija uz prijedlog prvog većeg prostog
+  broja. Program je ne mijenja sam, da parametar mjerenja uvijek bude onaj
+  koji je korisnik zadao.
+- Red se upisuje tek poslije uspješnog mjerenja. Postojeći CSV s drugačijim
+  zaglavljem se odbija.
+- Kolone su opisane u [results/README.md](results/README.md).
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0:
+
+```text
+Debug build: uspješan, bez compiler upozorenja
+Debug CTest: 7/7 prošlo
+Release build: uspješan, bez compiler upozorenja
+Release CTest: 7/7 prošlo
+```
+
+Novi testovi su `eval_metrics`, `eval_smoke` i `eval_speed_smoke`. Ručno je
+provjereno: ponovljeno mjerenje tačnosti daje isti CSV red, ulaz s Windows
+krajevima linija se čita ispravno, a neispravni argumenti, predug ključ,
+prazan ulaz i tuđe CSV zaglavlje se odbijaju.
+
+Eksperimenti još nisu rađeni; ovdje nema rezultata o kvalitetu algoritma.
+
+## 12. Cjelina C: generator podataka — 20. 12. 2026.
+
+`stream_hh_generate` izvlači `N` ključeva pomoću `std::discrete_distribution`
+s težinama `1 / r^s`. Ključ se zove `key-<rang>`. Broj različitih ključeva u
+toku može biti manji od broja mogućih, jer rijetki ključevi ne moraju biti
+izvučeni. Seed toka je odvojen od seeda heš funkcija, jer teorija CMS-a
+pretpostavlja tok nezavisan od njihovog izbora. Isti seed daje isti tok samo
+u istom okruženju standardne biblioteke.
+
+### Redoslijed toka
+
+`heavy_first` i `heavy_last` premještaju ključeve ranga 1–10, a redoslijed
+unutar obje grupe ostaje isti. Frekvencije se ne mijenjaju, pa su CMS
+brojači, greške i oracle recall na kraju toka jednaki za sva tri redoslijeda.
+Razlika u Recall@K zato dolazi samo od heapa.
+
+`heavy_first` je dodan uz prvobitno planirani kasni dolazak. Kasni popularni
+ključ može ući u heap jer CMS broji i odbijena pojavljivanja. Rani ključ koji
+se više ne pojavljuje zadržava zastarjeli prioritet (politika 1), pa ga može
+izbaciti rjeđi ključ s napuhanom procjenom.
+
+### Provjera
+
+Windows, GCC 13.2.0, CMake 3.29.2, Ninja 1.12.0. Debug i Release build bez
+upozorenja, CTest 8/8. Za `N = 1.000.000`, 100.000 mogućih ključeva i seed 1:
+
+| s | prvi ključ: formula / izmjereno | prvih 10: formula / izmjereno |
+|---|---|---|
+| 0,5 | 0,16 % / 0,16 % | 0,80 % / 0,82 % |
+| 1 | 8,27 % / 8,25 % | 24,23 % / 24,25 % |
+| 1,5 | 38,37 % / 38,35 % | 76,57 % / 76,59 % |
+
+Za `s = 1` su greške i oracle recall bili identični za sva tri redoslijeda.
+Ovo je provjera generatora, a ne rezultat eksperimenta.
+
+## 13. Cjelina D: eksperimenti, A2 i jedno heširanje — 22. 12. 2026.
+
+Pitanja, hipoteze, tačne komande, rezultati i tumačenje svakog
+eksperimenta su u [results/EKSPERIMENTI.md](results/EKSPERIMENTI.md).
+Hipoteze su zapisane prije mjerenja i poslije nisu mijenjane.
+
+### Način mjerenja
+
+- Eksperimenti tačnosti (E1–E5, E2) koriste 10 seedova heš funkcija (1–10)
+  na istom toku, jer su garancije CMS-a date preko slučajnog izbora heš
+  funkcija, a jedno pokretanje je samo jedan uzorak. Prijavljuju se
+  prosjek, minimum i maksimum po seedovima. E6 se računa formulama, a E7
+  koristi jedan seed i medijanu 5 ponavljanja.
+- E1 je podijeljen na E1a (širina uz `d = 5`) i E1b (dubina uz `w = 257`),
+  jer uz `d = 5` broj ključeva preko granice `epsilon * N` je skoro uvijek
+  0 i o vjerovatnoći `delta` govori malo.
+- Osnovni tok je Zipf, `N = 1.000.000`, 100.000 mogućih ključeva, `s = 1`,
+  seed toka 1 (80.828 različitih ključeva), uz `K = 10` i `M = 40`.
+- CSV sadrži sirove redove, jedan po pokretanju. Prosjeci se računaju
+  komandom zapisanom u bilješci, uz svaki eksperiment.
+
+Okruženje: AMD Ryzen 5 5625U (6 jezgara, L2 512 KB po jezgri, L3 16 MB),
+16 GB RAM, Windows 11, GCC 13.2.0 (MinGW-W64, ucrt), CMake 3.29.2, Ninja
+1.12.0, Release build `-O3 -DNDEBUG`, režim napajanja „Best performance".
+
+### Glavni nalazi
+
+- Prosječna greška je u svim mjerenjima ispod `N / w` i pada brže od
+  `1 / w`: s 1764,9 za `w = 257` na 58,0 za `w = 4099`.
+- Dubina smanjuje broj ključeva s velikom greškom: s 3251,1 za `d = 1` na 0
+  za `d = 5`. Recall raste s 0,10 na 0,99.
+- Uz istu memoriju CMS-a najbolji su `d = 3` do `5`; `d = 1` daje recall
+  0,1.
+- Što je raspodjela neravnomjernija, to je Top-K lakši: recall je 0,74 za
+  `s = 0,5`, a 1 za `s >= 1,25`.
+- Veći `M` ne pomaže na nasumičnom redoslijedu, ali pomaže kada teški
+  ključevi dođu na početku toka (E5: 0,87 za `M = 10`, 0,99 za `M = 40`).
+  Zato ostaje `M = 4K`.
+- Uz osnovni tok (100.000 mogućih ključeva) CMS i kandidati zauzimaju
+  82,51 puta manje memorije od donje granice egzaktnog brojanja; uz
+  1.000.000 mogućih ključeva 230,95 puta manje, a uz 1000 ključeva
+  egzaktno brojanje je manje (odnos 0,90).
+- Prije izmjena obrada je trajala 177 ns po elementu, a heširanje je bilo
+  najskuplji dio.
+
+### A2: jedno traženje u mapi kandidata
+
+`positions_` koristi transparentni heš `KeyHash` (`is_transparent`,
+heširanje preko `std::string_view`) i `std::equal_to<>`, pa `find` i
+`contains` traže ključ bez pravljenja `std::string` kopije. Nova metoda
+`try_increase_priority` za nepostojeći ključ vraća `false` i ništa ne
+mijenja; `increase_priority` je sada omotač koji u tom slučaju baca
+`out_of_range`, kao i ranije. `process` zato za postojećeg kandidata
+traži ključ jednom umjesto dva puta. Izmjerena ušteda je oko 2 %; dio
+toga može biti razlika između sesija mjerenja, pa je to gornja procjena.
+
+### `update` vraća procjenu
+
+`CountMinSketch::update` vraća minimum povećanih brojača, jednak
+`estimate(key)` odmah poslije. To je isti broj jer `estimate` čita iste
+brojače u istim kolonama. `process` ga koristi umjesto zasebnog poziva
+`estimate`, pa ključ hešira `d` puta umjesto `2d`. `estimate` ostaje
+zasebna metoda za upit bez brojanja. Garancija na izuzetke nije
+promijenjena: overflow i predug ključ se otkrivaju prije prvog upisa.
+Povratna vrijednost nema `[[nodiscard]]`, jer je ignorisanje ispravno kada
+se samo broji.
+
+Ušteda je 12–15 ns po redu CMS-a, tj. cijena jednog heširanja. Osnovna
+postavka je oko 37 % brža. Zajedno s A2: 177 → 108 ns po elementu, odnosno
+5,6 → 9,2 miliona elemenata u sekundi.
+
+### Provjera
+
+Debug i Release build bez upozorenja, CTest 8/8. Novi testovi su
+`test_try_increase_priority` i `test_update_returns_estimate` (vraćena
+vrijednost se poredi s `estimate` poslije svakog od 3.000 povećanja, uz
+kolizije). Poslije svake od dvije izmjene E5 je ponovljen (120 pokretanja)
+i CSV je bio identičan `e5_order.csv`, pa izmjene ne mijenjaju rezultate.

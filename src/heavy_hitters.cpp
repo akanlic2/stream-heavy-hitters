@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace stream_hh {
@@ -83,11 +84,11 @@ void CandidateHeap::insert(std::string key, std::uint64_t priority)
     sift_up(index);
 }
 
-void CandidateHeap::increase_priority(std::string_view key, std::uint64_t new_priority)
+bool CandidateHeap::try_increase_priority(std::string_view key, std::uint64_t new_priority)
 {
-    const auto it = positions_.find(std::string{key});
+    const auto it = positions_.find(key);
     if (it == positions_.end()) {
-        throw std::out_of_range("Candidate does not exist.");
+        return false;
     }
     const std::size_t index = it->second;
     if (new_priority < heap_[index].priority) {
@@ -95,7 +96,18 @@ void CandidateHeap::increase_priority(std::string_view key, std::uint64_t new_pr
     }
     heap_[index].priority = new_priority;
     sift_down(index); // veći prioritet znači kretanje prema listovima
+    return true;
 }
+
+void CandidateHeap::increase_priority(std::string_view key, std::uint64_t new_priority)
+{
+    if (!try_increase_priority(key, new_priority)) {
+        throw std::out_of_range("Candidate does not exist.");
+    }
+}
+
+// replace_min se oslanja na to da premještanje kandidata ne baca izuzetak.
+static_assert(std::is_nothrow_move_assignable_v<Candidate>);
 
 void CandidateHeap::replace_min(std::string key, std::uint64_t priority)
 {
@@ -105,9 +117,12 @@ void CandidateHeap::replace_min(std::string key, std::uint64_t priority)
     if (positions_.contains(key)) {
         throw std::invalid_argument("Candidate already exists.");
     }
+    // Prva dva koraka alociraju memoriju i mogu baciti izuzetak, pa idu prije
+    // bilo kakve izmjene: ako bace, mapa i vektor ostaju kao prije poziva.
+    Candidate replacement{key, priority};
+    positions_.emplace(std::move(key), 0);
     positions_.erase(heap_[0].key);
-    heap_[0] = Candidate{key, priority};
-    positions_[std::move(key)] = 0;
+    heap_[0] = std::move(replacement);
     sift_down(0);
 }
 
@@ -121,7 +136,7 @@ const Candidate& CandidateHeap::min() const
 
 bool CandidateHeap::contains(std::string_view key) const
 {
-    return positions_.contains(std::string{key});
+    return positions_.contains(key);
 }
 
 std::size_t CandidateHeap::size() const noexcept { return heap_.size(); }
@@ -159,12 +174,12 @@ HeavyHitters::HeavyHitters(std::size_t max_candidates,
 void HeavyHitters::process(std::string_view key)
 {
     // Ako baci (predug ključ, overflow), CMS i heap ostaju nepromijenjeni.
-    cms_.update(key);
-    const std::uint64_t estimate = cms_.estimate(key);
+    const std::uint64_t estimate = cms_.update(key);
 
-    if (heap_.contains(key)) {
-        heap_.increase_priority(key, estimate);
-    } else if (!heap_.full()) {
+    if (heap_.try_increase_priority(key, estimate)) {
+        return;
+    }
+    if (!heap_.full()) {
         heap_.insert(std::string{key}, estimate);
     } else if (estimate > heap_.min().priority) {
         heap_.replace_min(std::string{key}, estimate);

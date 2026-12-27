@@ -16,7 +16,7 @@ Implementirati generički sistem u **C++20** za približno brojanje učestalosti
 ### 2. Count-Min Sketch
 
 - CMS koristi logičku matricu brojača dimenzija **d × w**, gdje je **d** broj redova/heš funkcija, a **w** broj kolona.
-- `update(key)` ažurira odgovarajuće brojače.
+- `update(key)` ažurira odgovarajuće brojače i vraća novu procjenu, tj. minimum tih brojača poslije povećanja.
 - `estimate(key)` vraća približnu frekvenciju kao minimum odgovarajućih brojača.
 - Parametri određuju kompromis između potrošnje memorije, preciznosti i pouzdanosti.
 - Fizički raspored matrice u memoriji odabire se tokom implementacije na osnovu jasno obrazloženih prednosti.
