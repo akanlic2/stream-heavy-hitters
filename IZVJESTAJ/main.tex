@@ -4,6 +4,7 @@
 \usepackage{algpseudocode}
 \usepackage{placeins}
 \usepackage{tikz}
+\usepackage{array}
 \captionsetup[figure]{name={Slika}}
 \renewcommand{\keywordsname}{Ključne riječi}
 
@@ -46,6 +47,13 @@ Na prvi pogled, rješenje je jednostavno: za svaki element koji se pojavi uvedem
 
 Upravo to dijeljenje štedi memoriju, ali je i izvor greške, pa nas zanima koliko se takvom rješenju može vjerovati. Da bismo to provjerili, implementirali smo univerzalno heširanje (engl. \emph{universal hashing}) stringova, Count-Min Sketch i praćenje najčešćih elemenata kao biblioteku koja se može ponovo koristiti. Zatim smo mijenjali veličinu i oblik tabele, broj elemenata koje pratimo, raspodjelu podataka i redoslijed njihovog dolaska. Pored tačnosti, mjerili smo memoriju i brzinu, a posebnu pažnju posvetili smo situacijama u kojima sistem daje pogrešan odgovor.
 
+U radu odgovaramo na tri istraživačka pitanja:
+\begin{itemize}
+  \item[P1:] Kako širina i dubina matrice brojača utiču na grešku procjene i na udio pronađenih deset najčešćih elemenata (Recall@10)?
+  \item[P2:] Kako neravnomjernost podataka, veličina liste i redoslijed elemenata utiču na pouzdanost Top-$K$ liste?
+  \item[P3:] Koliko se memorije uštedi u odnosu na tačno brojanje i koliko traje obrada jednog elementa?
+\end{itemize}
+
 
 
 \section{Pregled literature}
@@ -57,6 +65,32 @@ Među sketch strukturama odabrali smo Count-Min Sketch. Njegovu definiciju i gar
 Noviji radovi tu listu nastoje dobiti što tačnije, koristeći to što mali broj elemenata čini veliki dio stvarnog saobraćaja. HeavyKeeper~\cite{gong2018}, namijenjen upravo Top-$K$ problemu, brojače umanjuje s vjerovatnoćom koja eksponencijalno opada s njihovom vrijednošću, pa rijetke elemente istiskuje, a česte zadržava. Elastic Sketch~\cite{yang2018} velike tokove izdvaja u poseban dio strukture, dok SwitchSketch~\cite{huang2023} raspored i veličinu ćelija prilagođava potrebi, uz preciznost iznad 99\,\% pri oko 100~KB memorije. Bolji rezultati pritom se plaćaju složenijom strukturom, pa smo, da bismo jasno vidjeli odakle greška dolazi, ostali pri klasičnom Count-Min Sketchu.
 
 Posebno pitanje otvaraju Sánchez-Macián i saradnici~\cite{sanchez2024}: napadač koji dođe do sketcha može saznati informacije o najčešćim elementima, čak i bez sačuvane liste, a napad je uspješniji kada je sketch veći. Privatnost ne ispitujemo, ali je treba imati na umu kod osjetljivih podataka. Ne predlažemo ni novi algoritam, nego ispitujemo koliko se može vjerovati spoju Count-Min Sketcha i min-gomile (engl. \emph{min-heap}) ograničene veličine.
+
+Tabela~\ref{tab:radovi} sažima razmatrane pristupe i mjesto našeg rada među njima. Brojčane rezultate ne poredimo direktno, jer su dobijeni na različitim podacima i uz različitu količinu memorije.
+
+\begin{table}[!htb]
+\caption{Poređenje srodnih radova.}\label{tab:radovi}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.28\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.22\linewidth}@{}}
+\toprule
+Rad & Pristup & Prednost & Ograničenje \\
+\midrule
+Cormode i Hadjieleftheriou~\cite{cormode2008} & eksperimentalno poređenje glavnih metoda & isti uslovi za sve metode & ne obuhvata novije strukture \\
+\addlinespace
+Count-Min Sketch~\cite{cormode2009,cormode2012} & više redova brojača, procjena je njihov minimum & jednostavan, nikad ne potcjenjuje, ima dokazanu granicu greške & ne čuva ključeve, kolizije povećavaju procjenu \\
+\addlinespace
+HeavyKeeper~\cite{gong2018} & čuva otisak ključa i brojač koji se pri koliziji umanjuje s određenom vjerovatnoćom & precizna Top-$K$ lista uz malo memorije & može potcijeniti frekvenciju \\
+\addlinespace
+Elastic Sketch~\cite{yang2018} & česti elementi su u posebnom dijelu, a ostali u CMS-u & podržava više vrsta mjerenja & greška raste kada više čestih elemenata dijeli ćeliju \\
+\addlinespace
+SwitchSketch~\cite{huang2023} & ćelije promjenjive dužine i više načina rada & dobro iskorištava malu memoriju & složenija struktura \\
+\addlinespace
+Sánchez-Macián i saradnici~\cite{sanchez2024} & izdvajanje najčešćih elemenata iz samog CMS-a & ukazuje na rizik po privatnost & dobijena lista sadrži i pogrešne elemente \\
+\midrule
+Ovaj rad & klasični CMS i indeksirani min-heap & razdvaja grešku CMS-a od greške heapa & prioriteti mogu zastarjeti, samo sintetički podaci \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 
 
@@ -440,15 +474,25 @@ jedno heširanje & 109,1 & 9,2 & 13,3 \\
 \end{tabular}
 \end{table}
 
+\subsection{Diskusija}
+\label{sec:diskusija}
+Pogrešna lista ima dva moguća uzroka: kolizije u CMS-u i ograničeni heap. Na izmiješanim tokovima sistem i oracle griješe gotovo jednako, pa je uzrok CMS i pomaže šira matrica, a ne veći heap. Kada česti ključevi stignu samo na početku, oracle ih uglavnom pronađe, a sistem ne, pa se greška javlja u heapu.
+
+Sistem je zato pogodan za neravnomjerne tokove s mnogo različitih ključeva, kada je potrebna kratka lista i povremena greška je prihvatljiva. Dobar početni izbor je pet redova i $M=4K$, a preostalu memoriju treba uložiti u širinu. Kada je različitih ključeva malo ili lista mora biti potpuno tačna, bolje je tačno brojanje.
+
+Zaključci su ograničeni time što smo koristili samo sintetičke tokove, po jedan za svaku postavku, a memoriju smo izračunali, a ne izmjerili. Zato se konkretne vrijednosti ne mogu direktno prenijeti na stvarni mrežni saobraćaj.
+
 \section{Zaključak i moguća proširenja}
 \label{sec:zakljucak}
-Na početku smo postavili pitanje koliko se može vjerovati listi najčešćih elemenata dobijenoj strukturom koja ne pamti sve što je vidjela. Da bismo na njega odgovorili, spojili smo univerzalno heširanje, Count-Min Sketch i indeksirani min-heap u biblioteku čija je potrošnja memorije unaprijed poznata. Na osnovnom toku od milion elemenata sistem uz oko 16,5~KB memorije postiže Recall@10 od 0,99 i jedan element obrađuje za oko 109~ns.
+Na početku smo postavili pitanje koliko se može vjerovati listi najčešćih elemenata dobijenoj strukturom koja ne pamti sve što je vidjela. Da bismo na njega odgovorili, spojili smo univerzalno heširanje, Count-Min Sketch i indeksirani min-heap u biblioteku čija je potrošnja memorije unaprijed poznata.
 
-Eksperimenti pokazuju da širina i dubina matrice imaju različite uloge. Šira matrica smanjuje uobičajenu grešku, dok dodatni redovi štite od rijetkih, ali velikih grešaka koje bi na listu dovele pogrešne elemente. Izmjerene greške pritom su znatno manje od onih koje dopuštaju teorijske granice.
+Odgovor na pitanje P1 je da širina i dubina matrice imaju različite uloge. Šira matrica smanjuje uobičajenu grešku: uz 16 puta veću širinu prosječna greška je oko 30 puta manja. Dodatni redovi štite od rijetkih, ali velikih grešaka koje bi na listu dovele pogrešne elemente, pa Recall@10 s jednim redom iznosi 0,10, a s pet redova 0,99. Izmjerene greške pritom su znatno manje od onih koje dopuštaju teorijske granice.
 
-Pouzdanost ipak zavisi od samih podataka. Kada su frekvencije elemenata bliske ili kada se traži duža lista, sistem sve teže razlikuje stvarno česte elemente od ostalih. Najizraženiji je slučaj u kojem česti elementi stignu samo na početku toka, jer ih heap tada može potpuno izgubiti, iako sketch i dalje čuva podatke o njima. Dobra procjena frekvencija, dakle, sama po sebi ne garantuje i dobru Top-$K$ listu. Ove zaključke treba posmatrati u okviru provedenih eksperimenata, koji su rađeni na sintetičkim Zipfovim tokovima.
+Kada je riječ o pitanju P2, pouzdanost zavisi od samih podataka. Kada su frekvencije elemenata bliske ili kada se traži duža lista, sistem sve teže razlikuje stvarno česte elemente od ostalih. Najizraženiji je slučaj u kojem česti elementi stignu samo na početku toka, jer ih heap tada može potpuno izgubiti, iako sketch i dalje čuva podatke o njima. Dobra procjena frekvencija, dakle, sama po sebi ne garantuje i dobru Top-$K$ listu.
 
-Nastavak rada mogao bi krenuti upravo od uočenih slabosti. Osvježavanje zastarjelih prioriteta prije izbacivanja kandidata ublažilo bi problem s redoslijedom toka, a primjena pravila konzervativnog ažuriranja (engl. \emph{conservative update}), po kojem se povećavaju samo brojači koji određuju procjenu, smanjila bi precjenjivanje. Takav poboljšani sistem bilo bi zanimljivo uporediti s HeavyKeeper strukturom~\cite{gong2018} i ispitati na stvarnim podacima, poput mrežnog saobraćaja ili teksta. Za primjenu u distribuiranim sistemima korisno bi bilo dodati i vremenske prozore te spajanje više sketcheva.
+Na pitanje P3 odgovor zavisi od broja različitih ključeva. Na osnovnom toku od milion elemenata sistem zauzima oko 16,5~KB, što je oko 82 puta manje od tačnog brojanja, a jedan element obrađuje za oko 109~ns. Za samo 1000 različitih ključeva ta prednost nestaje, jer tačno brojanje tada troši čak nešto manje memorije.
+
+Ove zaključke treba posmatrati u okviru provedenih eksperimenata, koji su rađeni na sintetičkim Zipfovim tokovima. Nastavak rada mogao bi krenuti upravo od uočenih slabosti. Osvježavanje zastarjelih prioriteta prije izbacivanja kandidata ublažilo bi problem s redoslijedom toka, a primjena pravila konzervativnog ažuriranja (engl. \emph{conservative update}), po kojem se povećavaju samo brojači koji određuju procjenu, smanjila bi precjenjivanje. Takav poboljšani sistem bilo bi zanimljivo uporediti s HeavyKeeper strukturom~\cite{gong2018} i ispitati na stvarnim podacima, poput mrežnog saobraćaja ili teksta. Za primjenu u distribuiranim sistemima korisno bi bilo dodati i vremenske prozore te spajanje više sketcheva.
 
 \section*{Izjava o korištenju AI alata}
 Pri izradi projekta koristili smo AI alate. ChatGPT Terra korišten je za istraživanje teme i pretragu literature, Claude Opus 5.6 za implementaciju, a Claude Sonnet 5.6 za analizu rezultata i izradu vizualizacija. Claude je korišten i pri izradi izvještaja, uključujući njegov koncept i način prezentovanja rezultata.
