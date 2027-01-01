@@ -125,6 +125,8 @@ Vremena koja uključuju mapu odnose se na prosječan slučaj. Memorija iznosi $8
 \label{sec:implementacija}
 Sistem je implementiran u jeziku C++20 kao statička biblioteka \texttt{stream\_hh} uz tri pomoćna programa koji je koriste. Pri izradi smo se vodili s tri cilja: da rezultati budu ponovljivi, da neispravan ulaz ne može tiho pokvariti stanje strukture i da biblioteka ne zavisi od vrste podataka koje obrađuje. Ključ je za nju samo niz bajtova, bilo da predstavlja IP adresu, upit ili oznaku sadržaja. Kompletan izvorni kod, testovi i rezultati mjerenja javno su dostupni na adresi \url{https://github.com/akanlic2/stream-heavy-hitters}.
 
+Biblioteka koristi isključivo standardnu biblioteku jezika C++, bez vanjskih zavisnosti. Projekat se gradi pomoću alata CMake 3.29.2 i Ninja 1.12.0, uz kompajler GCC 13.2.0 (MinGW-W64), a testovi se pokreću kroz CTest. Grafovi su izrađeni u jeziku Python, pomoću biblioteka pandas, NumPy i Matplotlib.
+
 \subsection{Arhitektura}
 Biblioteku čine četiri klase složene u tri sloja (slika~\ref{fig:arhitektura}). Klasa \texttt{UniversalHash} preslikava ključ u kolonu, \texttt{CountMinSketch} održava brojače, a \texttt{CandidateHeap} čuva kandidate za Top-$K$. Povezuje ih klasa \texttt{HeavyHitters}, koja je jedini vlasnik sketcha i heapa i jedina ih mijenja. Time je osigurano da se svaki element toka u sketch upiše tačno jednom i da se odluka o kandidatima uvijek donosi na osnovu upravo izračunate procjene.
 
@@ -448,7 +450,7 @@ Pouzdanost ipak zavisi od samih podataka. Kada su frekvencije elemenata bliske i
 Nastavak rada mogao bi krenuti upravo od uočenih slabosti. Osvježavanje zastarjelih prioriteta prije izbacivanja kandidata ublažilo bi problem s redoslijedom toka, a primjena pravila \emph{conservative update}, po kojem se povećavaju samo brojači koji određuju procjenu, smanjila bi precjenjivanje. Takav poboljšani sistem bilo bi zanimljivo uporediti s HeavyKeeper strukturom~\cite{gong2018} i ispitati na stvarnim podacima, poput mrežnog saobraćaja ili teksta. Za primjenu u distribuiranim sistemima korisno bi bilo dodati i vremenske prozore te spajanje više sketcheva.
 
 \section*{Izjava o korištenju AI alata}
-Pri izradi projekta koristili smo AI alate. ChatGPT Terra korišten je za istraživanje teme i pretragu literature, Claude Opus 5.6 za implementaciju, a Claude Sonnet 5.6 za analizu rezultata i izradu vizualizacija. Claude je korišten i za pisanje radne verzije teksta izvještaja. Za tačnost koda, rezultata, teksta i referenci u potpunosti smo odgovorni mi kao autori.
+Pri izradi projekta koristili smo AI alate. ChatGPT Terra korišten je za istraživanje teme i pretragu literature, Claude Opus 5.6 za implementaciju, a Claude Sonnet 5.6 za analizu rezultata i izradu vizualizacija. Claude je korišten i pri izradi izvještaja, uključujući njegov koncept i način prezentovanja rezultata.
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{references}
