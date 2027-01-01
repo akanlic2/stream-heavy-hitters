@@ -1,0 +1,454 @@
+\documentclass[acmsmall,nonacm]{acmart}
+\usepackage[croatian]{babel}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{placeins}
+\usepackage{tikz}
+\captionsetup[figure]{name={Slika}}
+\renewcommand{\keywordsname}{Ključne riječi}
+
+\addto\captionscroatian{%
+  \renewcommand{\figurename}{Slika}%
+  \renewcommand{\tablename}{Tabela}%
+  \renewcommand{\refname}{Reference}%
+}
+\floatname{algorithm}{Algoritam}
+\settopmatter{printfolios=true}
+\raggedbottom
+\begin{document}
+
+\title[Heavy Hitters pomoću Count-Min Sketch strukture]{Detekcija učestalih elemenata u strujanju podataka primjenom Count-Min Sketch strukture i univerzalnog heširanja}
+
+\author{Emina Hamamdžić}
+\affiliation{%
+  \institution{Elektrotehnički fakultet, Univerzitet u Sarajevu}
+  \city{Sarajevo}
+  \country{Bosna i Hercegovina}}
+
+\author{Ajdin Kanlić}
+\affiliation{%
+  \institution{Elektrotehnički fakultet, Univerzitet u Sarajevu}
+  \city{Sarajevo}
+  \country{Bosna i Hercegovina}}
+  
+\begin{abstract}
+Koje se pretrage, IP adrese ili oznake pojavljuju najčešće? Na to pitanje lako je odgovoriti dok su podaci mali, ali brojanje svakog elementa posebno postaje skupo kada tok sadrži desetine hiljada različitih vrijednosti. U ovom radu ispitujemo koliko se tačnosti gubi ako se umjesto tačnog brojanja koristi struktura fiksne veličine. Implementirali smo, u jeziku C++20, sistem koji spaja Count-Min Sketch, univerzalno heširanje i min-heap, te ga ispitali na sintetičkim tokovima sa Zipfovom raspodjelom. Na osnovnom toku od milion elemenata sistem u prosjeku pronalazi 9,9 od 10 najčešćih elemenata, a troši oko 80 puta manje memorije od tačnog brojanja. Ta pouzdanost ipak ne važi uvijek: kada su frekvencije elemenata bliske, a najčešći se pojave samo na početku toka, sistem ih sve izgubi. Rad zato pokazuje ne samo koliko se memorije može uštedjeti, nego i kada se dobijenoj listi ne smije vjerovati.
+\end{abstract}
+
+\keywords{tokovi podataka, Count-Min Sketch, univerzalno heširanje, Heavy Hitters, Top-K}
+
+\maketitle
+
+\section{Uvod}
+Mrežni uređaji, pretraživači i društvene mreže stalno primaju podatke koji stižu jedan za drugim, poput IP adresa, upita ili oznaka sadržaja. Često nas zanima šta se među njima pojavljuje najviše. Takve elemente nazivamo \emph{heavy hitters}, a listu od $K$ najčešćih Top-$K$ listom.
+
+Na prvi pogled, rješenje je jednostavno: za svaki element koji se pojavi uvedemo brojač i povećavamo ga svaki put kada taj element ponovo stigne. Tako dobijamo potpuno tačan odgovor. Problem je u tome što za svaku novu vrijednost moramo zapamtiti i nju i njen brojač, pa potrošnja memorije raste zajedno s brojem različitih elemenata, koji unaprijed ne znamo. Zato se često koriste približne strukture podataka. One dopuštaju malu grešku u brojanju, ali zauzimaju onoliko memorije koliko smo im na početku dodijelili. Jedna od najpoznatijih među njima je Count-Min Sketch~\cite{cormode2012}, koji umjesto zasebnog brojača za svaki element koristi malu tabelu brojača koju elementi međusobno dijele.
+
+Upravo to dijeljenje štedi memoriju, ali je i izvor greške, pa nas zanima koliko se takvom rješenju može vjerovati. Da bismo to provjerili, implementirali smo univerzalno heširanje stringova, Count-Min Sketch i praćenje najčešćih elemenata kao biblioteku koja se može ponovo koristiti. Zatim smo mijenjali veličinu i oblik tabele, broj elemenata koje pratimo, raspodjelu podataka i redoslijed njihovog dolaska. Pored tačnosti, mjerili smo memoriju i brzinu, a posebnu pažnju posvetili smo situacijama u kojima sistem daje pogrešan odgovor.
+
+
+
+\section{Pregled literature}
+\label{sec:literatura}
+Pronalaženje čestih elemenata jedan je od osnovnih problema obrade tokova podataka, za koji je predloženo mnogo algoritama. Zato polazimo od studije Cormodea i Hadjieleftheriou~\cite{cormode2008}, koji su glavne metode implementirali i uporedili pod istim uslovima. Jedni algoritmi čuvaju brojače samo za ograničen skup elemenata za koje vjeruju da su česti. Drugi, takozvane \emph{sketch} strukture, cijeli tok sažimaju u tabelu brojača, pa mogu procijeniti frekvenciju bilo kojeg elementa. Upravo nas je ta mogućnost usmjerila prema njima.
+
+Među sketch strukturama odabrali smo Count-Min Sketch. Njegovu definiciju i garancije sažeto iznosi Cormode u enciklopedijskoj odrednici~\cite{cormode2009}, na koju se oslanja naš teorijski dio. Primjene i implementaciju u praksi opisuju Cormode i Muthukrishnan~\cite{cormode2012}. Iz tih radova slijedi i ograničenje važno za naš zadatak: sketch zna procijeniti koliko se puta element pojavio, ali ne zna koje je elemente vidio, pa se kandidati za listu najčešćih moraju čuvati posebno.
+
+Noviji radovi tu listu nastoje dobiti što tačnije, koristeći to što mali broj elemenata čini veliki dio stvarnog saobraćaja. HeavyKeeper~\cite{gong2018}, namijenjen upravo Top-$k$ problemu, brojače umanjuje s vjerovatnoćom koja eksponencijalno opada s njihovom vrijednošću, pa rijetke elemente istiskuje, a česte zadržava. Elastic Sketch~\cite{yang2018} velike tokove izdvaja u poseban dio strukture, dok SwitchSketch~\cite{huang2023} raspored i veličinu ćelija prilagođava potrebi, uz preciznost iznad 99\,\% pri oko 100~KB memorije. Bolji rezultati pritom se plaćaju složenijom strukturom, pa smo, da bismo jasno vidjeli odakle greška dolazi, ostali pri klasičnom Count-Min Sketchu.
+
+Posebno pitanje otvaraju Sánchez-Macián i saradnici~\cite{sanchez2024}: napadač koji dođe do sketcha može saznati informacije o najčešćim elementima, čak i bez sačuvane liste, a napad je uspješniji kada je sketch veći. Privatnost ne ispitujemo, ali je treba imati na umu kod osjetljivih podataka. Ne predlažemo ni novi algoritam, nego ispitujemo koliko se može vjerovati spoju Count-Min Sketcha i min-heapa ograničene veličine.
+
+
+
+\section{Teorijska obrada}
+\label{sec:teorija}
+
+\subsection{Definicija problema}
+Posmatramo tok od $N$ elemenata (ključeva) s $n$ različitih vrijednosti, a sa $f(x)$ označavamo broj pojavljivanja ključa $x$. Elementi s velikom frekvencijom nazivaju se \emph{heavy hitters}. Mi rješavamo Top-$K$ problem: pronaći $K$ ključeva s najvećim frekvencijama i za svaki procijeniti $f(x)$, uz jedan prolaz kroz tok i memoriju koja ne zavisi od $N$ ni od $n$.
+
+\subsection{Univerzalno heširanje stringova}
+Ključeve preslikavamo u indekse $0,\dots,w-1$, pa neki od njih nužno dijele istu ćeliju, što nazivamo kolizijom. Porodica heš funkcija je \emph{univerzalna} ako za bilo koja dva različita ključa vjerovatnoća kolizije, pri slučajnom izboru funkcije, nije veća od $1/w$. Koristimo skalarni proizvod po prostom modulu $w \ge 257$. String dužine najviše $L$ posmatramo kao vektor u kojem je $v_i = \mathrm{bajt}_i + 1$, a pozicije iza kraja stringa jednake su nuli:
+\begin{equation}
+  h_a(s) = \Big(\sum_{i=0}^{L-1} a_i \, v_i\Big) \bmod w,
+\end{equation}
+gdje su koeficijenti $a_0,\dots,a_{L-1}$ birani nezavisno i ravnomjerno iz $\{0,\dots,w-1\}$.
+
+\textbf{Tvrdnja.} Za dva različita ključa $x$ i $y$ vrijedi $\Pr[h_a(x)=h_a(y)] = 1/w$.
+
+\textbf{Dokaz.} Vektori $u$ i $v$ ključeva $x$ i $y$ razlikuju se na nekoj poziciji $j$ za najviše 256, pa je zbog $w \ge 257$ razlika $u_j - v_j \not\equiv 0 \pmod w$. Kolizija nastaje tačno kada je
+\begin{equation}
+  a_j (u_j - v_j) \equiv -\sum_{i \ne j} a_i (u_i - v_i) \pmod w.
+\end{equation}
+Kako je $w$ prost, $u_j-v_j$ ima multiplikativni inverz, pa za svaki izbor ostalih koeficijenata tačno jedna vrijednost $a_j$ daje koliziju. Ona se bira s vjerovatnoćom $1/w$. \qed
+
+Konstrukcija služi za ravnomjerno raspoređivanje ključeva i nije namijenjena kriptografiji, jer je linearna i uz poznate koeficijente kolizije je lako pronaći. U programu se koeficijenti generišu pseudoslučajno iz zadanog seeda, pa se dokaz strogo odnosi na idealni model.
+
+\subsection{Count-Min Sketch}
+CMS čine $d$ redova sa po $w$ brojača, pri čemu svaki red ima svoju heš funkciju $h_r$~\cite{cormode2009}. Kada stigne ključ $x$, u svakom redu povećamo brojač $C[r][h_r(x)]$, a procjena frekvencije je
+\begin{equation}
+  \hat f(x) = \min_{0 \le r < d} C[r][h_r(x)].
+\end{equation}
+Svaki od tih brojača sadrži sva pojavljivanja ključa $x$, ali možda i tuđa, pa uvijek vrijedi $\hat f(x) \ge f(x)$. Uzimamo minimum jer sadrži najmanje tuđih pojavljivanja.
+
+Neka je $E_r = C[r][h_r(x)] - f(x)$ višak u redu $r$. Iz univerzalnosti slijedi $\mathbb{E}[E_r] \le (N - f(x))/w \le N/w$, a Markovljeva nejednakost daje $\Pr[E_r > eN/w] \le 1/e$. Minimum prelazi tu granicu samo ako je prelaze svi redovi, pa za nezavisne funkcije vrijedi~\cite{cormode2012}
+\begin{equation}
+  \Pr\big[\hat f(x) - f(x) > \epsilon N\big] \le \delta, \qquad \epsilon = \frac{e}{w}, \quad \delta = e^{-d}.
+\end{equation}
+Širina dakle određuje veličinu greške, a dubina vjerovatnoću da ona bude veća od toga. Granica važi za jedan unaprijed izabran ključ, pa je među $n$ ključeva očekivani broj onih koji je prelaze najviše $n e^{-d}$.
+
+\subsection{Praćenje Top-K elemenata}
+Sketch ne čuva ključeve, pa uz njega držimo najviše $M \ge K$ kandidata s njihovim procjenama. Binarni \emph{min-heap} u korijenu uvijek ima najslabijeg kandidata, a heš mapa (\texttt{std::unordered\_map}) za svaki ključ pamti njegovo mjesto u heapu. Tako brzo nalazimo i koga treba izbaciti i je li pristigli ključ već na listi. Novi ključ istiskuje korijen samo ako je njegova procjena strogo veća.
+
+Prioritet kandidata osvježava se samo kada ponovo stigne baš taj ključ, pa može biti zastario. Uz to, procjene mogu biti precijenjene. Zato ne možemo garantovati da je Top-$K$ lista uvijek tačna.
+
+\subsection{Složenost}
+Tabela~\ref{tab:vrijeme} daje vremensku složenost operacija, gdje je $\ell$ dužina ključa, a $L$ najveća dozvoljena dužina.
+
+\begin{table}[H]
+\caption{Vremenska složenost operacija.}\label{tab:vrijeme}
+\begin{tabular}{ll}
+\toprule
+Operacija & Vrijeme \\
+\midrule
+heširanje jednog ključa & $O(\ell+1)$ \\
+ažuriranje ili procjena CMS-a & $O(d(\ell+1))$ \\
+obrada elementa toka & $O(d(\ell+1) + (\ell+1)\log M)$ \\
+upit Top-$K$ & $O(MdL + ML\log M)$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Vremena koja uključuju mapu odnose se na prosječan slučaj. Memorija iznosi $8dw$ bajtova za brojače, $4dL$ za koeficijente i $O(ML)$ za kandidate, dakle ne zavisi od $N$ ni od $n$.
+
+
+\section{Implementacijski detalji}
+\label{sec:implementacija}
+Sistem je implementiran u jeziku C++20 kao statička biblioteka \texttt{stream\_hh} uz tri pomoćna programa koji je koriste. Pri izradi smo se vodili s tri cilja: da rezultati budu ponovljivi, da neispravan ulaz ne može tiho pokvariti stanje strukture i da biblioteka ne zavisi od vrste podataka koje obrađuje. Ključ je za nju samo niz bajtova, bilo da predstavlja IP adresu, upit ili oznaku sadržaja. Kompletan izvorni kod, testovi i rezultati mjerenja javno su dostupni na adresi \url{https://github.com/akanlic2/stream-heavy-hitters}.
+
+\subsection{Arhitektura}
+Biblioteku čine četiri klase složene u tri sloja (slika~\ref{fig:arhitektura}). Klasa \texttt{UniversalHash} preslikava ključ u kolonu, \texttt{CountMinSketch} održava brojače, a \texttt{CandidateHeap} čuva kandidate za Top-$K$. Povezuje ih klasa \texttt{HeavyHitters}, koja je jedini vlasnik sketcha i heapa i jedina ih mijenja. Time je osigurano da se svaki element toka u sketch upiše tačno jednom i da se odluka o kandidatima uvijek donosi na osnovu upravo izračunate procjene.
+
+\begin{figure}[!htb]
+  \begin{tikzpicture}[
+      box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, font=\small},
+      flow/.style={->, thick}]
+    \node[box] (tok) at (0,0) {ključ iz\\toka};
+    \node[box] (cms) at (3.6,0) {\texttt{CountMinSketch}\\$d \times w$ brojača};
+    \node[box] (heap) at (8,0) {\texttt{CandidateHeap}\\najviše $M$ kandidata};
+    \node[box] (hash) at (3.6,-1.8) {\texttt{UniversalHash}\\po jedna za svaki red};
+    \node[box] (top) at (8,-1.8) {Top-$K$ lista};
+    \draw[flow] (tok) -- (cms);
+    \draw[flow] (cms) -- node[above, font=\scriptsize] {procjena $e$} (heap);
+    \draw[flow] (hash) -- node[right, font=\scriptsize] {kolona} (cms);
+    \draw[flow] (heap) -- node[right, font=\scriptsize] {upit} (top);
+  \end{tikzpicture}
+  \caption{Tok podataka kroz biblioteku. Klasa \texttt{HeavyHitters} upravlja sketchom i heapom.}\label{fig:arhitektura}
+  \Description{Ključ ulazi u Count-Min Sketch, koji pomoću heš funkcija određuje kolone, a dobijena procjena prosljeđuje se heapu kandidata iz kojeg se čita Top-K lista.}
+\end{figure}
+
+Evaluacija je namjerno odvojena od biblioteke. Tačno brojanje, potrebno za mjerenje greške, postoji samo u programu za evaluaciju, pa ne utiče na memoriju ni na logiku sistema koji ispitujemo. Pregled svih komponenti daje tabela~\ref{tab:komponente}.
+
+\begin{table}[!htb]
+\caption{Komponente projekta.}\label{tab:komponente}
+\begin{tabular}{ll}
+\toprule
+Komponenta & Uloga \\
+\midrule
+\texttt{UniversalHash} & univerzalno heširanje niza bajtova \\
+\texttt{CountMinSketch} & matrica brojača, ažuriranje i procjena \\
+\texttt{CandidateHeap} & indeksirani min-heap kandidata \\
+\texttt{HeavyHitters} & obrada elementa i Top-$K$ upit \\
+\texttt{stream\_hh\_demo} & interaktivna demonstracija na IP adresama \\
+\texttt{stream\_hh\_eval} & mjerenje tačnosti, memorije i brzine \\
+\texttt{stream\_hh\_generate} & generator Zipfovih tokova \\
+\bottomrule
+\end{tabular}
+\end{table}
+Posljednja tri programa iz tabele nisu dio same biblioteke, pa ih ovdje ne opisujemo detaljno. Njihov značaj vidimo u pripremi podataka i mjerenju.
+
+\subsection{Heširanje}
+Svaki objekat klase \texttt{UniversalHash} pri konstrukciji bira $L = 256$ koeficijenata, po jedan za svaku poziciju u ključu. Konstruktor prihvata samo prost broj $w \ge 257$, što provjerava probnim dijeljenjem, jer o tom uslovu zavisi dokaz univerzalnosti. Algoritam~\ref{alg:hash} prikazuje računanje heš vrijednosti. Ostatak se uzima nakon svakog sabirka. Kako su koeficijenti manji od $2^{32}$, a simboli najviše 256, međurezultat je manji od $2^{41}$ i sigurno staje u 64-bitni broj. Predug ključ se odbija izuzetkom umjesto da se skraćuje, jer bi skraćivanje različite ključeve pretvorilo u iste.
+
+\begin{algorithm}[!htb]
+\caption{Univerzalno heširanje ključa}\label{alg:hash}
+\begin{algorithmic}[1]
+\Function{Hash}{$s$, $a$, $w$}
+  \If{$|s| > L$}
+    \State prijavi grešku
+  \EndIf
+  \State $v \gets 0$
+  \For{$i \gets 0$ \textbf{to} $|s|-1$}
+    \State $v \gets (v + a_i \cdot (\mathrm{bajt}_i(s) + 1)) \bmod w$
+  \EndFor
+  \State \Return $v$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+Seed se zadaje eksplicitno. Iz njega generator \texttt{mt19937\_64} izvodi po jedan seed za svaki red sketcha, pa isti ulaz i isti seed na istoj platformi daju isti rezultat. Raspodjele iz standardne biblioteke nisu propisane do posljednjeg bita, zbog čega se s drugom implementacijom biblioteke mogu dobiti drugačiji koeficijenti.
+
+\subsection{Count-Min Sketch}
+Matrica dimenzija $d \times w$ smještena je u jedan neprekidan vektor 64-bitnih brojača, red za redom, pa se ćelija u redu $r$ i koloni $c$ nalazi na indeksu $r \cdot w + c$. Takav raspored traži samo jednu alokaciju i nema dodatnih pokazivača. Algoritam~\ref{alg:cms} prikazuje ažuriranje.
+
+\begin{algorithm}[!htb]
+\caption{Ažuriranje Count-Min Sketcha}\label{alg:cms}
+\begin{algorithmic}[1]
+\Function{Update}{$x$}
+  \If{$N$ je najveća 64-bitna vrijednost}
+    \State prijavi grešku
+  \EndIf
+  \State $m \gets \infty$
+  \For{$r \gets 0$ \textbf{to} $d-1$}
+    \State $c \gets h_r(x)$
+    \State $C[r \cdot w + c] \gets C[r \cdot w + c] + 1$
+    \State $m \gets \min(m, C[r \cdot w + c])$
+  \EndFor
+  \State $N \gets N + 1$
+  \State \Return $m$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+Dvije odluke u ovom algoritmu zaslužuju pažnju. Prva je da ažuriranje vraća novu procjenu. Ranija verzija koda nakon upisa je posebno pozivala procjenu, pa se svaki ključ heširao $2d$ puta, a sada se hešira $d$ puta. Uticaj te izmjene na brzinu prikazan je u odjeljku~\ref{sec:rezultati}. Druga je zaštita od neispravnog stanja. Predug ključ odbija već prva heš funkcija, prije bilo kakvog upisa, a pošto nijedan brojač ne može biti veći od ukupnog broja elemenata $N$, jedna provjera štiti sve brojače od prekoračenja. Procjena frekvencije prolazi kroz iste ćelije i uzima minimum, bez ikakve izmjene.
+
+\subsection{Indeksirani min-heap}
+Za listu kandidata trebaju nam dvije operacije: brzo pronaći najslabijeg kandidata i brzo provjeriti je li neki ključ već na listi. Min-heap rješava prvu, ali bi za drugu morao pregledati sve elemente. Zato ga dopunjujemo heš mapom koja za svaki ključ pamti njegov indeks u heapu i osvježava se pri svakoj zamjeni čvorova. Mapa koristi transparentno heširanje, pa se ključ traži preko \texttt{std::string\_view} bez pravljenja privremenog stringa. Poredak je potpun: kod jednakih prioriteta manji je leksikografski manji ključ, čime izbor kandidata za izbacivanje ne zavisi od slučaja. Algoritam~\ref{alg:process} prikazuje obradu jednog elementa.
+
+\begin{algorithm}[!htb]
+\caption{Obrada jednog elementa toka}\label{alg:process}
+\begin{algorithmic}[1]
+\Procedure{Process}{$x$}
+  \State $e \gets$ \Call{Update}{$x$}
+  \If{$x$ je u heapu $H$}
+    \State postavi prioritet od $x$ na $e$ i spusti čvor
+  \ElsIf{$|H| < M$}
+    \State umetni $(x, e)$ i podigni čvor
+  \ElsIf{$e >$ prioritet korijena od $H$}
+    \State zamijeni korijen s $(x, e)$ i spusti čvor
+  \EndIf
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+Prioritet postojećeg kandidata može samo rasti, pa je dovoljno pomjerati ga prema listovima. Novi ključ istiskuje najslabijeg kandidata samo ako je njegova procjena \emph{strogo} veća, čime se izbjegavaju nepotrebne zamjene među jednako čestim elementima.
+
+Posebnu pažnju tražila je zamjena korijena. Ona mijenja i vektor i mapu, pa bi neuspjela alokacija na pola posla ostavila te dvije strukture neusklađene. Zato se prvo obavljaju svi koraci koji mogu izazvati izuzetak, a tek zatim izmjene koje ne mogu. Heap tako pruža strogu garanciju: operacija uspije u potpunosti ili on ostaje kakav je bio. Pretpostavku da premještanje kandidata ne baca izuzetak provjerava kompajler naredbom \texttt{static\_assert}. Garancija se odnosi na heap, ne na cijelu obradu elementa, jer je sketch u tom trenutku već ažuriran.
+
+\subsection{Top-K upit}
+Sačuvani prioriteti mogu zastarjeti, pa upit ne čita heap direktno. Algoritam~\ref{alg:topk} pravi kopiju kandidata, za svakog ponovo računa procjenu i tek onda ih sortira. Heap ostaje nepromijenjen, pa upit u bilo kojem trenutku ne utiče na daljnju obradu toka.
+
+\begin{algorithm}[!htb]
+\caption{Upit za $K$ najčešćih elemenata}\label{alg:topk}
+\begin{algorithmic}[1]
+\Function{TopK}{$K$}
+  \If{$K > M$}
+    \State prijavi grešku
+  \EndIf
+  \State $R \gets$ kopija kandidata iz $H$
+  \ForAll{$y \in R$}
+    \State prioritet od $y \gets$ \Call{Estimate}{$y$}
+  \EndFor
+  \State sortiraj $R$ opadajuće po procjeni, zatim rastuće po ključu
+  \State \Return prvih $\min(K, |R|)$ elemenata od $R$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+
+
+
+
+\section{Podaci: opis i analiza}
+\label{sec:podaci}
+
+\subsection{Generator tokova}
+Odlučili smo se za sintetičke tokove jer tako možemo kontrolisano mijenjati neravnomjernost, broj ključeva i redoslijed. Ključ ranga $r$ bira se s vjerovatnoćom srazmjernom $1/r^s$ (Zipfova raspodjela) i zapisuje kao \texttt{key-r}. Što je $s$ veće, to mali broj ključeva čini veći dio toka. Seed za generisanje toka nezavisan je od seeda heš funkcija.
+
+Osnovni tok ima $N = 10^6$ elemenata, 100\,000 mogućih ključeva, $s = 1$ i seed 1.
+
+\begin{table}[!htb]
+\caption{Broj različitih ključeva u tokovima s $N=10^6$ i 100\,000 mogućih ključeva.}\label{tab:tokovi}
+\begin{tabular}{rr}
+\toprule
+$s$ & različitih ključeva u toku \\
+\midrule
+0,5 & 99\,821 \\
+0,75 & 97\,856 \\
+1 & 80\,828 \\
+1,25 & 38\,199 \\
+1,5 & 11\,713 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+U osnovnom toku najčešći ključ čini 8,25\,\% svih elemenata, a deset najčešćih 24,25\,\%. Razlike između tokova su velike: za $s=0{,}5$ deset najčešćih čini svega 0,82\,\%, a za $s=1{,}5$ čak 76,59\,\%. Za $s=1$ očekivani udio najčešćeg ključa prema formuli je 8,27\,\%, što se dobro slaže s izmjerenim i potvrđuje da generator radi ispravno.
+
+\subsection{Varijante podataka}
+\begin{itemize}
+  \item \textbf{Redoslijed:} \emph{izmiješan}, \emph{česti na početku} i \emph{česti na kraju}. U posljednja dva slučaja ključeve ranga 1--10 premjestili smo na početak, odnosno kraj toka. Frekvencije ostaju iste.
+  \item \textbf{Broj ključeva:} 1000, 10\,000, 100\,000 i 1\,000\,000 mogućih (u toku se pojavi 1000, 10\,000, 80\,828 i 216\,837 različitih).
+  \item \textbf{Dužina toka:} $10^5$, $10^6$ i $10^7$ elemenata, za mjerenje brzine.
+\end{itemize}
+
+\subsection{Obrada podataka u eksperimentima}
+Generisane tokove obrađuje program \texttt{stream\_hh\_eval}, koji ima dva načina rada. Pri mjerenju tačnosti uz sketch vodi i tačnu mapu, pa računa greške, Recall@K, oracle rezultat i memoriju. Pri mjerenju brzine prvo učita cijeli tok u memoriju, a zatim mjeri samo petlju obrade, tako da čitanje datoteke ne ulazi u rezultat. Upit Top-$K$ mjeri se posebno. Rezultati se upisuju u CSV datoteke, iz kojih skripta direktno crta sve grafove u ovom radu.
+
+\section{Rezultati testiranja}
+\label{sec:rezultati}
+Prije mjerenja provjerili smo ispravnost implementacije pomoću osam CTest testova. Heširanje se provjerava na ponovljivosti, neispravnim širinama, graničnim dužinama ključa i kodiranju bajtova. Za CMS smo, pored osnovnih slučajeva, namjerno proizveli koliziju i uporedili strukturu s jednostavnim referentnim modelom. Heap je provjeren kroz 20\,000 nasumičnih operacija upoređenih s modelom. Dva testa dokumentuju ponašanja koja proizlaze iz samog dizajna: prioritet kandidata može zastarjeti, a popularan ključ koji stigne kasno ipak ulazi u listu. Metrike se provjeravaju na ručno izračunatim primjerima, a preostali testovi pokreću demonstraciju, evaluaciju i generator.
+
+\subsection{Mjere i postavke}
+Rezultate poredimo s tačnim brojanjem. Glavna mjera je \emph{Recall@K}, udio stvarnih Top-$K$ ključeva koje je sistem pronašao; među ključevima iste frekvencije na granici liste priznaje se bilo koji. Za grešku procjene $\hat f(x) - f(x)$ pratimo prosjek i maksimum po svim ključevima, relativnu vrijednost za najčešće ključeve te broj ključeva kod kojih prelazi $\epsilon N$. Kao referencu koristimo i \emph{oracle} rješenje, koje po CMS procjeni rangira sve viđene ključeve, bez ograničenja heapa.
+
+Ako nije drugačije rečeno, $w=257$, $d=5$, $K=10$ i $M=4K$. Tačke u eksperimentima tačnosti su prosjek 10 seedova heš funkcija, a uspravne crte na slikama raspon od najmanje do najveće vrijednosti. Mjerenja su rađena na procesoru AMD Ryzen 5 5625U sa 16~GB RAM-a (Windows 11, Release verzija).
+
+\subsection{Uticaj širine matrice}
+Kako se vidi na slici~\ref{fig:sirina}, prosječna greška s 1764,9 pojavljivanja za $w=257$ pada na 58,0 za $w=4099$. Uz 16 puta širu matricu dobijamo dakle oko 30 puta manju grešku, približno kao $w^{-1{,}23}$. Isprekidana linija $N/w$ nije granica $\epsilon N$ iz odjeljka~\ref{sec:teorija}, nego gornja granica očekivanog viška u jednom redu. Izmjerena greška je za sve širine ispod nje, što je i očekivano, jer uzimanjem minimuma kroz pet redova dodatno smanjujemo višak. Nijedan ključ nije prešao granicu $\epsilon N$, a Recall@10 je 0,99 za $w=257$ i 1 za sve veće širine.
+
+\begin{figure}[H]
+  \includegraphics[width=0.6\linewidth]{figures/e1a_sirina.png}
+  \caption{Prosječna apsolutna greška u zavisnosti od širine $w$ (obje ose logaritamske).}\label{fig:sirina}
+  \Description{Izmjerena greška opada sa širinom i nalazi se ispod linije N kroz w.}
+\end{figure}
+
+\subsection{Uticaj dubine matrice}
+Dubina djeluje drugačije od širine. Od jednog do pet redova prosječna greška se otprilike prepolovi, s 3888,5 na 1764,9, dok broj ključeva s greškom većom od $\epsilon N$ pada s 3251 na nulu (slika~\ref{fig:dubina} i tabela~\ref{tab:dubina}). Do $d=4$ svaki novi red smanji taj broj otprilike 23 do 29 puta. Izmjerene vrijednosti su znatno ispod teorijske granice $n e^{-d}$, koja je za $d=1$ oko devet puta veća od izmjerene. Sa samo jednim redom rijedak ključ koji dijeli ćeliju s vrlo čestim dobije njegovu procjenu i neopravdano zauzme mjesto na listi. Zato je Recall@10 tada samo 0,10, a dubina je presudna za dobar Top-$K$.
+
+\begin{figure}[H]
+  \includegraphics[width=\linewidth]{figures/e1b_dubina.png}
+  \caption{(a) Broj ključeva s greškom većom od $\epsilon N$ (logaritamska osa; za $d=5$ nema takvih ključeva). (b) Recall@10.}\label{fig:dubina}
+  \Description{S porastom dubine broj ključeva s velikom greškom pada, a recall raste.}
+\end{figure}
+
+\begin{table}[H]
+\caption{Uticaj dubine za $w=257$, prosjek 10 seedova.}\label{tab:dubina}
+\begin{tabular}{rrrrr}
+\toprule
+$d$ & prosječna greška & ključeva iznad $\epsilon N$ & granica $n e^{-d}$ & Recall@10 \\
+\midrule
+1 & 3888,5 & 3251,1 & 29\,735 & 0,10 \\
+2 & 2270,0 & 130,8 & 10\,939 & 0,27 \\
+3 & 1991,8 & 5,7 & 4024 & 0,76 \\
+4 & 1842,2 & 0,2 & 1480 & 0,97 \\
+5 & 1764,9 & 0 & 545 & 0,99 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Širina ili dubina uz istu memoriju}
+Ako imamo fiksnu količinu memorije, da li je bolje imati širu ili dublju matricu? Na slici~\ref{fig:oblik} najmanju prosječnu grešku ima $d=2$ (139,6), ali je tada Recall@10 samo 0,87, a u nekim pokretanjima 0,6. Od tri reda naviše Recall je 1 u svakom pokretanju. Najveća greška je najmanja za $d=5$ (prosječno 1191), dok previše uskih redova ponovo povećava i prosječnu i najveću grešku. Prosječna greška sama zato nije dovoljna za izbor, a najbolje se pokazuju matrice s tri do pet redova.
+
+\begin{figure}[H]
+  \includegraphics[width=0.62\linewidth]{figures/e2_oblik.png}
+  \caption{Različiti oblici CMS-a koji zauzimaju približno 46~KB.}\label{fig:oblik}
+  \Description{Prosječna greška raste za duboke i uske oblike, najveća greška je najmanja za dubinu pet, a recall je jedan od dubine tri.}
+\end{figure}
+
+\subsection{Neravnomjernost podataka}
+Na izmiješanim tokovima sistem ima teškoća samo kada su frekvencije bliske (slika~\ref{fig:neravnomjernost}). Za $s=0{,}5$ Recall@10 iznosi 0,74 (od 0,4 do 0,9), a već od $s=0{,}75$ najmanje je 0,99. Pronaći najčešće ključeve pritom je lakše nego tačno ih prebrojati. Prosječna relativna greška Top-10 ključeva iznosi oko 496\,\% za $s=0{,}5$ i 71\,\% za $s=0{,}75$, dok je za $s=1$ svega 12\,\%, a za $s=1{,}5$ samo 0,59\,\%.
+
+Sistem i oracle daju gotovo iste rezultate, pa ograničeni heap na izmiješanom toku nije glavni uzrok promašaja. Za $s=0{,}5$ sistem je čak nešto bolji od oracle rješenja (0,74 naspram 0,70). To je moguće jer oracle rangira sve viđene ključeve, pa i rijetke ključeve s jako precijenjenom frekvencijom. U heap takav ključ ulazi samo ako je u trenutku kada stigne njegova procjena dovoljno velika, pa neki od njih na listu nikada ne dospiju.
+
+\begin{figure}[H]
+  \includegraphics[width=\linewidth]{figures/e3_neravnomjernost.png}
+  \caption{(a) Recall@10 sistema i oracle rješenja. (b) Prosječna relativna greška Top-10 ključeva.}\label{fig:neravnomjernost}
+  \Description{Recall je nizak samo za s jednako 0,5, a relativna greška snažno opada s porastom s.}
+\end{figure}
+
+\subsection{Uticaj veličine liste}
+Do sada smo tražili deset najčešćih elemenata, pa smo dodatno ispitali $K \in \{5, 10, 20, 50\}$, uz $M=4K$. Slika~\ref{fig:k} pokazuje da Recall opada kako lista raste. Za $s=1$ iznosi 1,00 za $K=5$ i 0,98 za $K=20$, ali samo 0,77 za $K=50$. Za $s=0{,}5$ pad je još izraženiji, s 0,80 na 0,34.
+
+Razlog je što su frekvencije nižih rangova sve bliže jedna drugoj i sve manje u odnosu na grešku sketcha. Za $s=1$ očekivana frekvencija pedesetog ključa iznosi oko 1650 pojavljivanja, što je manje od prosječne greške od 1765. Sistem i ovdje prati oracle rješenje, pa bi za veće $K$ trebalo prije svega proširiti matricu.
+
+\begin{figure}[H]
+  \includegraphics[width=\linewidth]{figures/e8_k.png}
+  \caption{Recall@$K$ za različite veličine liste.}\label{fig:k}
+  \Description{Recall opada s porastom K, znatno brže za s jednako 0,5.}
+\end{figure}
+
+\subsection{Broj kandidata u heapu}
+Na izmiješanim tokovima više kandidata ne donosi bolji rezultat (tabela~\ref{tab:kandidati}). Vjerovatno zato što se izbačeni česti ključ brzo vrati, jer ga CMS broji i dok nije u heapu. Za $s=0{,}5$ Recall čak blago opada s porastom $M$ i približava se oracle vrijednosti, jer veći heap prima i više precijenjenih rijetkih ključeva. To ipak ne znači da je dovoljno uzeti $M=K$, kao što pokazuje sljedeći eksperiment.
+
+\begin{table}[H]
+\caption{Recall@10 za različit broj kandidata $M$ na izmiješanim tokovima.}\label{tab:kandidati}
+\begin{tabular}{lrrrrr}
+\toprule
+$M$ & 10 & 20 & 40 & 80 & 160 \\
+\midrule
+$s=1$ & 0,99 & 0,99 & 0,99 & 0,99 & 0,99 \\
+$s=0{,}5$ & 0,77 & 0,75 & 0,74 & 0,73 & 0,73 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Redoslijed elemenata u toku}
+Ako deset najčešćih ključeva stigne samo na početku toka, njihovi prioriteti u heapu zastare (slika~\ref{fig:redoslijed}). Za $s=1$ i $M=10$ Recall tada pada na 0,87, dok uz $M=40$ ostaje 0,99. Za $s=0{,}5$ rezultat je mnogo lošiji: Recall je 0 u svih 20 pokretanja, i uz $M=10$ i uz $M=40$. Oracle u istim uslovima postiže 0,70, što znači da je ključeve izgubio upravo heap. Kada česti ključevi stižu na kraju, problema nema. Veći $M$ dakle pomaže kod umjerene neravnomjernosti, ali ne rješava problem kada su frekvencije bliske. Na osnovu ovoga zadržali smo $M=4K$, uz napomenu da vrijednosti između 10 i 40 nismo ispitivali.
+
+\begin{figure}[H]
+  \includegraphics[width=\linewidth]{figures/e5_redoslijed.png}
+  \caption{Recall@10 za tri redoslijeda istog toka.}\label{fig:redoslijed}
+  \Description{Kada česti ključevi dolaze na početku, recall pada, a za s jednako 0,5 iznosi nula.}
+\end{figure}
+
+\subsection{Potrošnja memorije}
+Memorija koju troši sketch s kandidatima ostaje gotovo ista koliko god različitih ključeva bilo, dok kod tačnog brojanja stalno raste (slika~\ref{fig:memorija} i tabela~\ref{tab:memorija}). Izuzetak je mali broj ključeva: za njih 1000 tačno brojanje je čak štedljivije, pa približna struktura tada nema smisla. U ove vrijednosti nije uračunat dodatni trošak C++ kontejnera. On je kod mape za tačno brojanje znatan, ali ga nismo mjerili.
+
+\begin{figure}[H]
+  \includegraphics[width=0.68\linewidth]{figures/e6_memorija.png}
+  \caption{Memorija CMS-a s kandidatima i tačnog brojanja (donje granice, izračunate formulama).}\label{fig:memorija}
+  \Description{Memorija CMS-a je konstantna, a memorija tačnog brojanja raste s brojem ključeva.}
+\end{figure}
+
+\begin{table}[H]
+\caption{Memorija za tokove s $N=10^6$ i $s=1$ (1~KB = 1000~B).}\label{tab:memorija}
+\begin{tabular}{rrrr}
+\toprule
+različitih ključeva & CMS + kandidati [KB] & tačno brojanje [KB] & odnos \\
+\midrule
+1000 & 16,50 & 14,89 & 0,90 \\
+10\,000 & 16,51 & 158,89 & 9,62 \\
+80\,828 & 16,52 & 1362,97 & 82,51 \\
+216\,837 & 16,52 & 3815,83 & 230,95 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Brzina i optimizacije}
+Mjerili smo samo petlju koja obrađuje tok već učitan u memoriju i uzeli medijanu pet ponavljanja. Uporedili smo tri verzije koda: početnu, verziju koja ključ u mapi traži samo jednom i konačnu, koja ključ hešira samo jednom po redu. Vrijeme raste linearno s dubinom (slika~\ref{fig:brzina}), iz čega vidimo da najviše vremena odlazi na heširanje. Kada smo uklonili drugo heširanje, obrada se skratila za oko 38\,\%, a cijena jednog reda se prepolovila (tabela~\ref{tab:brzina}). Dobitak od oko 2\,\% zbog jednog traženja u mapi toliko je mali da dijelom može biti posljedica razlika između mjerenja.
+
+Širina se osjeti tek kada brojači prestanu stati u keš memoriju: za $w = 1\,048\,583$ zauzimaju oko 40~MB. Dužina toka ne utiče na cijenu po elementu (110,2, 109,1 i 107,6~ns za $10^5$, $10^6$ i $10^7$ elemenata). Jedan upit za Top-$K$ u konačnoj verziji traje između 5 i 19~$\mu$s. Nijedna optimizacija nije promijenila rezultate, jer je ponovljeni eksperiment s redoslijedom toka dao potpuno isti CSV fajl.
+
+\begin{figure}[H]
+  \includegraphics[width=\linewidth]{figures/e7_brzina.png}
+  \caption{Vrijeme obrade po elementu za tri verzije koda. Linije prve dvije verzije gotovo se preklapaju.}\label{fig:brzina}
+  \Description{Vrijeme linearno raste s dubinom, a konačna verzija je osjetno brža.}
+\end{figure}
+
+\begin{table}[H]
+\caption{Brzina u osnovnoj postavci ($w=257$, $d=5$).}\label{tab:brzina}
+\begin{tabular}{lrrr}
+\toprule
+verzija & ns po elementu & miliona elemenata/s & ns po redu \\
+\midrule
+početni kod & 176,9 & 5,7 & 25,5 \\
+jedno traženje u mapi & 173,0 & 5,8 & 25,1 \\
+jedno heširanje & 109,1 & 9,2 & 13,3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Zaključak i moguća proširenja}
+\label{sec:zakljucak}
+Na početku smo postavili pitanje koliko se može vjerovati listi najčešćih elemenata dobijenoj strukturom koja ne pamti sve što je vidjela. Da bismo na njega odgovorili, spojili smo univerzalno heširanje, Count-Min Sketch i indeksirani min-heap u biblioteku čija je potrošnja memorije unaprijed poznata. Na osnovnom toku od milion elemenata sistem uz oko 16,5~KB memorije postiže Recall@10 od 0,99 i jedan element obrađuje za oko 109~ns.
+
+Eksperimenti pokazuju da širina i dubina matrice imaju različite uloge. Šira matrica smanjuje uobičajenu grešku, dok dodatni redovi štite od rijetkih, ali velikih grešaka koje bi na listu dovele pogrešne elemente. Izmjerene greške pritom su znatno manje od onih koje dopuštaju teorijske granice.
+
+Pouzdanost ipak zavisi od samih podataka. Kada su frekvencije elemenata bliske ili kada se traži duža lista, sistem sve teže razlikuje stvarno česte elemente od ostalih. Najizraženiji je slučaj u kojem česti elementi stignu samo na početku toka, jer ih heap tada može potpuno izgubiti, iako sketch i dalje čuva podatke o njima. Dobra procjena frekvencija, dakle, sama po sebi ne garantuje i dobru Top-$K$ listu. Ove zaključke treba posmatrati u okviru provedenih eksperimenata, koji su rađeni na sintetičkim Zipfovim tokovima.
+
+Nastavak rada mogao bi krenuti upravo od uočenih slabosti. Osvježavanje zastarjelih prioriteta prije izbacivanja kandidata ublažilo bi problem s redoslijedom toka, a primjena pravila \emph{conservative update}, po kojem se povećavaju samo brojači koji određuju procjenu, smanjila bi precjenjivanje. Takav poboljšani sistem bilo bi zanimljivo uporediti s HeavyKeeper strukturom~\cite{gong2018} i ispitati na stvarnim podacima, poput mrežnog saobraćaja ili teksta. Za primjenu u distribuiranim sistemima korisno bi bilo dodati i vremenske prozore te spajanje više sketcheva.
+
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
