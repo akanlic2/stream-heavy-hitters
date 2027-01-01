@@ -206,7 +206,7 @@ def e6():
     sketch = (data["cms_bytes"] + data["candidates_bytes_lb"]) / 1000
     exact = data["exact_bytes_lb"] / 1000
     fig, ax = plt.subplots(figsize=(WIDTH * 0.8, 2.3), layout="constrained")
-    ax.plot(data["n_distinct"], exact, color=ORANGE, marker="s", label="egzaktno brojanje")
+    ax.plot(data["n_distinct"], exact, color=ORANGE, marker="s", label="tačno brojanje")
     ax.plot(data["n_distinct"], sketch, color=BLUE, marker="o", label="CMS + kandidati")
     log_axis(ax, "x", data["n_distinct"].tolist())
     log_axis(ax, "y", [10, 100, 1000, 10000])
@@ -247,8 +247,28 @@ def e7():
     save(fig, "e7_brzina")
 
 
+def e8():
+    data = read("e8_k")
+    data["s"] = skew(data)
+    sizes = sorted(data["k"].unique())
+    x = np.arange(len(sizes))
+    fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.3), sharey=True, layout="constrained")
+    for ax, s, panel in zip(axes, (1.0, 0.5), "ab"):
+        part = data[data["s"] == s]
+        plot_range(ax, summary(part, "k", "recall_at_k"), label="CMS + heap", x=x)
+        ax.plot(x, part.groupby("k")["oracle_recall_at_k"].mean(), color=ORANGE,
+                linestyle="--", marker="s", markersize=3.5, label="oracle")
+        ax.set_xticks(x, sizes)
+        ax.set_xlabel("veličina liste $K$")
+        ax.set_title(f"({panel}) $s$ = {plain(s)}")
+    recall_axis(axes[0])
+    axes[0].set_ylabel("Recall@$K$")
+    axes[0].legend(loc="lower left")
+    save(fig, "e8_k")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for draw in (e1a, e1b, e2, e3, e5, e6, e7):
+    for draw in (e1a, e1b, e2, e3, e5, e6, e7, e8):
         draw()
     print("Slike su u", OUT)
